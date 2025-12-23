@@ -149,6 +149,19 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     return () => clearInterval(interval);
   });
 
+  // Auto-scroll when new messages arrive
+  createEffect(() => {
+    const ids = filteredMessageIds();
+    const thinking = isAgentThinking();
+    
+    // Scroll when message count changes or when thinking starts
+    if (ids.length > 0 || thinking) {
+      requestAnimationFrame(() => {
+        setTimeout(scrollToBottom, 50);
+      });
+    }
+  });
+
   const handleSendMessage = async () => {
     const message = chatInput().trim();
     if (!message || isSending()) return;
