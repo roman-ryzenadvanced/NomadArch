@@ -20,6 +20,8 @@ import { registerEventRoutes } from "./routes/events"
 import { registerStorageRoutes } from "./routes/storage"
 import { registerOllamaRoutes } from "./routes/ollama"
 import { registerQwenRoutes } from "./routes/qwen"
+import { registerZAIRoutes } from "./routes/zai"
+import { registerOpenCodeZenRoutes } from "./routes/opencode-zen"
 import { ServerMeta } from "../api-types"
 import { InstanceStore } from "../storage/instance-store"
 
@@ -65,7 +67,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   }
 
   app.addHook("onRequest", (request, _reply, done) => {
-    ;(request as FastifyRequest & { __logMeta?: { start: bigint } }).__logMeta = {
+    ; (request as FastifyRequest & { __logMeta?: { start: bigint } }).__logMeta = {
       start: process.hrtime.bigint(),
     }
     done()
@@ -114,6 +116,8 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
   registerOllamaRoutes(app, { logger: deps.logger })
   registerQwenRoutes(app, { logger: deps.logger })
+  registerZAIRoutes(app, { logger: deps.logger })
+  registerOpenCodeZenRoutes(app, { logger: deps.logger })
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger })
 
 

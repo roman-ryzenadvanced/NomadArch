@@ -4,6 +4,8 @@ import OpenCodeBinarySelector from "./opencode-binary-selector"
 import EnvironmentVariablesEditor from "./environment-variables-editor"
 import OllamaCloudSettings from "./settings/OllamaCloudSettings"
 import QwenCodeSettings from "./settings/QwenCodeSettings"
+import ZAISettings from "./settings/ZAISettings"
+import OpenCodeZenSettings from "./settings/OpenCodeZenSettings"
 
 interface AdvancedSettingsModalProps {
   open: boolean
@@ -27,41 +29,60 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
             </header>
 
             <div class="border-b" style={{ "border-color": "var(--border-base)" }}>
-              <div class="flex w-full px-6">
+              <div class="flex w-full px-6 overflow-x-auto">
                 <button
-                  class={`px-4 py-2 text-sm font-medium border-b-2 border-transparent hover:border-gray-300 ${
-                    activeTab() === "general" 
-                      ? "border-blue-500 text-blue-600 dark:text-blue-400" 
-                      : ""
-                  }`}
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "zen"
+                    ? "border-orange-500 text-orange-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
+                  onClick={() => setActiveTab("zen")}
+                >
+                  🆓 Free Models
+                </button>
+                <button
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "general"
+                    ? "border-blue-500 text-blue-600 dark:text-blue-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
                   onClick={() => setActiveTab("general")}
                 >
                   General
                 </button>
                 <button
-                  class={`px-4 py-2 text-sm font-medium border-b-2 border-transparent hover:border-gray-300 ${
-                    activeTab() === "ollama" 
-                      ? "border-blue-500 text-blue-600 dark:text-blue-400" 
-                      : ""
-                  }`}
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "ollama"
+                    ? "border-blue-500 text-blue-600 dark:text-blue-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
                   onClick={() => setActiveTab("ollama")}
                 >
                   Ollama Cloud
                 </button>
                 <button
-                  class={`px-4 py-2 text-sm font-medium border-b-2 border-transparent hover:border-gray-300 ${
-                    activeTab() === "qwen" 
-                      ? "border-blue-500 text-blue-600 dark:text-blue-400" 
-                      : ""
-                  }`}
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "qwen"
+                    ? "border-blue-500 text-blue-600 dark:text-blue-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
                   onClick={() => setActiveTab("qwen")}
                 >
                   Qwen Code
+                </button>
+                <button
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "zai"
+                    ? "border-blue-500 text-blue-600 dark:text-blue-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
+                  onClick={() => setActiveTab("zai")}
+                >
+                  Z.AI
                 </button>
               </div>
             </div>
 
             <div class="flex-1 overflow-y-auto">
+              <Show when={activeTab() === "zen"}>
+                <OpenCodeZenSettings />
+              </Show>
+
               <Show when={activeTab() === "general"}>
                 <div class="p-6 space-y-6">
                   <OpenCodeBinarySelector
@@ -89,6 +110,10 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
 
               <Show when={activeTab() === "qwen"}>
                 <QwenCodeSettings />
+              </Show>
+
+              <Show when={activeTab() === "zai"}>
+                <ZAISettings />
               </Show>
             </div>
 
