@@ -633,36 +633,35 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Message Navigation Sidebar - YOU/ASST labels */}
-      <Show when={selectedTaskId() && filteredMessageIds().length > 0}>
-        <div class="w-12 shrink-0 bg-zinc-900/40 border-l border-white/5 overflow-y-auto py-2 px-1 flex flex-col items-center gap-1">
-          <For each={filteredMessageIds()}>
-            {(messageId, index) => {
-              const msg = () => messageStore().getMessage(messageId);
-              const isUser = () => msg()?.role === "user";
-              return (
-                <button
-                  onClick={() => {
-                    // Scroll to message
-                    const element = document.getElementById(`msg-${messageId}`);
-                    element?.scrollIntoView({ behavior: "smooth", block: "center" });
-                  }}
-                  class={`w-9 py-1 rounded text-[8px] font-black uppercase transition-all ${isUser()
+        {/* Message Navigation Sidebar - YOU/ASST labels */}
+        <Show when={selectedTaskId() && filteredMessageIds().length > 0}>
+          <div class="w-12 shrink-0 bg-zinc-900/40 border-l border-white/5 overflow-y-auto py-2 px-1 flex flex-col items-center gap-1">
+            <For each={filteredMessageIds()}>
+              {(messageId, index) => {
+                const msg = () => messageStore().getMessage(messageId);
+                const isUser = () => msg()?.role === "user";
+                return (
+                  <button
+                    onClick={() => {
+                      // Scroll to message
+                      const element = document.getElementById(`msg-${messageId}`);
+                      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }}
+                    class={`w-9 py-1 rounded text-[8px] font-black uppercase transition-all ${isUser()
                       ? "bg-indigo-500/20 border border-indigo-500/40 text-indigo-400 hover:bg-indigo-500/30"
                       : "bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/30"
-                    }`}
-                  title={`${isUser() ? "User" : "Assistant"} message ${index() + 1}`}
-                >
-                  {isUser() ? "YOU" : "ASST"}
-                </button>
-              );
-            }}
-          </For>
-        </div>
-      </Show>
-    </div>
-    </main >
+                      }`}
+                    title={`${isUser() ? "User" : "Assistant"} message ${index() + 1}`}
+                  >
+                    {isUser() ? "YOU" : "ASST"}
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </main>
   );
 }
