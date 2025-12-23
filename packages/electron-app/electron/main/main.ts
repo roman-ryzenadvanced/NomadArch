@@ -255,6 +255,7 @@ function createWindow() {
     minHeight: 600,
     backgroundColor,
     icon: iconPath,
+    title: "NomadArch 1.0",
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,

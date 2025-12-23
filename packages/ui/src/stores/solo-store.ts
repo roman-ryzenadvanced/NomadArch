@@ -6,6 +6,7 @@ const log = getLogger("solo")
 export interface SoloState {
   isAutonomous: boolean
   autoApproval: boolean
+  isApex: boolean // New APEX Mode state
   maxSteps: number
   currentStep: number
   activeTaskId: string | null
@@ -20,6 +21,7 @@ export function getSoloState(instanceId: string): SoloState {
     return {
       isAutonomous: false,
       autoApproval: false,
+      isApex: false,
       maxSteps: 50,
       currentStep: 0,
       activeTaskId: null,
@@ -27,6 +29,12 @@ export function getSoloState(instanceId: string): SoloState {
     }
   }
   return state
+}
+
+export function toggleApex(instanceId: string) {
+  const current = getSoloState(instanceId)
+  setSoloState(instanceId, { isApex: !current.isApex })
+  log.info("APEX Mode toggled", { instanceId, isApex: !current.isApex })
 }
 
 export function setSoloState(instanceId: string, partial: Partial<SoloState>) {
