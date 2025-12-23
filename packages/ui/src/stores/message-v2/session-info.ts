@@ -28,6 +28,8 @@ export function updateSessionInfo(instanceId: string, sessionId: string): void {
   let totalInputTokens = usage?.totalInputTokens ?? 0
   let totalOutputTokens = usage?.totalOutputTokens ?? 0
   let totalReasoningTokens = usage?.totalReasoningTokens ?? 0
+  let totalCacheReadTokens = usage?.totalCacheReadTokens ?? 0
+  let totalCacheWriteTokens = usage?.totalCacheWriteTokens ?? 0
   let totalCost = usage?.totalCost ?? 0
   let actualUsageTokens = usage?.actualUsageTokens ?? 0
 
@@ -44,6 +46,8 @@ export function updateSessionInfo(instanceId: string, sessionId: string): void {
     totalInputTokens = previousInfo.inputTokens
     totalOutputTokens = previousInfo.outputTokens
     totalReasoningTokens = previousInfo.reasoningTokens
+    totalCacheReadTokens = previousInfo.cacheReadTokens
+    totalCacheWriteTokens = previousInfo.cacheWriteTokens
     totalCost = previousInfo.cost
     actualUsageTokens = previousInfo.actualUsageTokens
   }
@@ -129,6 +133,8 @@ export function updateSessionInfo(instanceId: string, sessionId: string): void {
       inputTokens: totalInputTokens,
       outputTokens: totalOutputTokens,
       reasoningTokens: totalReasoningTokens,
+      cacheReadTokens: totalCacheReadTokens,
+      cacheWriteTokens: totalCacheWriteTokens,
       actualUsageTokens,
       modelOutputLimit,
       contextAvailableTokens,

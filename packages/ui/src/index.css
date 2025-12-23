@@ -4,6 +4,8 @@
 @import './styles/messaging.css';
 @import './styles/panels.css';
 @import './styles/markdown.css';
+@import './styles/tabs.css';
+@import './styles/antigravity.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

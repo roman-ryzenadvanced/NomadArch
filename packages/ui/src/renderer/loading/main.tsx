@@ -47,7 +47,7 @@ function getTauriBridge(): TauriBridge | null {
   if (typeof window === "undefined") {
     return null
   }
-  const bridge = (window as { __TAURI__?: TauriBridge }).__TAURI__
+  const bridge = (window as any).__TAURI__ as TauriBridge | undefined
   if (!bridge || !bridge.event || !bridge.invoke) {
     return null
   }
@@ -62,6 +62,16 @@ function annotateDocument() {
   document.documentElement.dataset.runtimePlatform = runtimeEnv.platform
 }
 
+interface electronAPI {
+  onCliStatus: (callback: (data: CliStatus) => void) => () => void
+  onCliError: (callback: (data: { message: string }) => void) => () => void
+  getCliStatus: () => Promise<CliStatus>
+}
+
+function getElectronAPI(): electronAPI | null {
+  return (window as any).electronAPI || null
+}
+
 function LoadingApp() {
   const [phrase, setPhrase] = createSignal(pickPhrase())
   const [error, setError] = createSignal<string | null>(null)
@@ -70,9 +80,55 @@ function LoadingApp() {
   const changePhrase = () => setPhrase(pickPhrase(phrase()))
 
   onMount(() => {
+    console.info("[loading] mounted")
     annotateDocument()
     setPhrase(pickPhrase())
     const unsubscribers: Array<() => void> = []
+
+    async function bootstrapElectron(api: electronAPI) {
+      console.info("[loading] bootstrapping electron")
+      try {
+        const statusUnsubscribe = api.onCliStatus((payload) => {
+          console.info("[loading] received cli status:", payload)
+          if (payload.state === "ready" && payload.url) {
+            setError(null)
+            setStatus(null)
+            // Navigate to main app, not CLI API
+            // In dev, main app is on localhost:3000, in production it's the same origin as loading screen
+            const mainAppUrl = runtimeEnv.host === "electron" ? window.location.origin.replace(/:\d+/, ":3000") : payload.url
+            navigateTo(mainAppUrl)
+          } else if (payload.state === "error" && payload.error) {
+            setError(payload.error)
+            setStatus("Encountered an issue")
+          }
+        })
+
+        const errorUnsubscribe = api.onCliError((payload) => {
+          console.info("[loading] received cli error:", payload)
+          if (payload.message) {
+            setError(payload.message)
+            setStatus("Encountered an issue")
+          }
+        })
+
+        unsubscribers.push(statusUnsubscribe, errorUnsubscribe)
+
+        const initialStatus = await api.getCliStatus()
+        console.info("[loading] initial status:", initialStatus)
+        if (initialStatus?.state === "ready" && initialStatus.url) {
+          // Navigate to main app, not CLI API
+          const mainAppUrl = runtimeEnv.host === "electron" ? window.location.origin.replace(/:\d+/, ":3000") : initialStatus.url
+          navigateTo(mainAppUrl)
+        } else if (initialStatus?.state === "error" && initialStatus.error) {
+          setError(initialStatus.error)
+          setStatus("Encountered an issue")
+        }
+      } catch (err) {
+        console.error("[loading] bootstrap error:", err)
+        setError(String(err))
+        setStatus("Encountered an issue")
+      }
+    }
 
     async function bootstrapTauri(tauriBridge: TauriBridge | null) {
       if (!tauriBridge || !tauriBridge.event || !tauriBridge.invoke) {
@@ -119,8 +175,15 @@ function LoadingApp() {
       }
     }
 
+    console.info("[loading] runtimeHost:", runtimeEnv.host)
     if (isTauriHost()) {
       void bootstrapTauri(getTauriBridge())
+    } else if (runtimeEnv.host === "electron") {
+      const api = getElectronAPI()
+      console.info("[loading] electronAPI available:", !!api)
+      if (api) {
+        void bootstrapElectron(api)
+      }
     }
 
     onCleanup(() => {

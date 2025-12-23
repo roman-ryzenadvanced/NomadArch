@@ -83,6 +83,8 @@ export interface SessionUsageState {
   totalInputTokens: number
   totalOutputTokens: number
   totalReasoningTokens: number
+  totalCacheReadTokens: number
+  totalCacheWriteTokens: number
   totalCost: number
   actualUsageTokens: number
   latestMessageId?: string

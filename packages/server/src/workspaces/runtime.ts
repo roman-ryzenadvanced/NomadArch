@@ -1,5 +1,5 @@
 import { ChildProcess, spawn } from "child_process"
-import { existsSync, statSync } from "fs"
+import { existsSync, statSync, accessSync, constants } from "fs"
 import path from "path"
 import { EventBus } from "../events/bus"
 import { LogLevel, WorkspaceLogEntry } from "../api-types"
@@ -13,7 +13,7 @@ interface LaunchOptions {
   onExit?: (info: ProcessExitInfo) => void
 }
 
-interface ProcessExitInfo {
+export interface ProcessExitInfo {
   workspaceId: string
   code: number | null
   signal: NodeJS.Signals | null
@@ -30,11 +30,35 @@ export class WorkspaceRuntime {
 
   constructor(private readonly eventBus: EventBus, private readonly logger: Logger) {}
 
-  async launch(options: LaunchOptions): Promise<{ pid: number; port: number }> {
+  async launch(options: LaunchOptions): Promise<{ pid: number; port: number; exitPromise: Promise<ProcessExitInfo>; getLastOutput: () => string }> {
     this.validateFolder(options.folder)
+    
+    // Check if binary exists before attempting to launch
+    try {
+      accessSync(options.binaryPath, constants.F_OK)
+    } catch (error) {
+      throw new Error(`OpenCode binary not found: ${options.binaryPath}. Please install OpenCode CLI from https://opencode.ai/ and ensure it's in your PATH.`)
+    }
 
     const args = ["serve", "--port", "0", "--print-logs", "--log-level", "DEBUG"]
-    const env = { ...process.env, ...(options.environment ?? {}) }
+    const env = { 
+      ...process.env, 
+      ...(options.environment ?? {}),
+      "OPENCODE_SERVER_HOST": "127.0.0.1",
+      "OPENCODE_SERVER_PORT": "0",
+      "NODE_ENV": "production"
+    }
+
+    this.logger.info(
+      { workspaceId: options.workspaceId, binaryPath: options.binaryPath, args },
+      "Starting OpenCode with arguments"
+    )
+
+    let exitResolve: ((info: ProcessExitInfo) => void) | null = null
+    const exitPromise = new Promise<ProcessExitInfo>((resolveExit) => {
+      exitResolve = resolveExit
+    })
+    let lastOutput = ""
 
     return new Promise((resolve, reject) => {
       this.logger.info(
@@ -83,11 +107,21 @@ export class WorkspaceRuntime {
         cleanupStreams()
         child.removeListener("error", handleError)
         child.removeListener("exit", handleExit)
+        const exitInfo: ProcessExitInfo = {
+          workspaceId: options.workspaceId,
+          code,
+          signal,
+          requested: managed.requestedStop,
+        }
+        if (exitResolve) {
+          exitResolve(exitInfo)
+          exitResolve = null
+        }
         if (!portFound) {
           const reason = stderrBuffer || `Process exited with code ${code}`
           reject(new Error(reason))
         } else {
-          options.onExit?.({ workspaceId: options.workspaceId, code, signal, requested: managed.requestedStop })
+          options.onExit?.(exitInfo)
         }
       }
 
@@ -96,6 +130,10 @@ export class WorkspaceRuntime {
         child.removeListener("exit", handleExit)
         this.processes.delete(options.workspaceId)
         this.logger.error({ workspaceId: options.workspaceId, err: error }, "Workspace runtime error")
+        if (exitResolve) {
+          exitResolve({ workspaceId: options.workspaceId, code: null, signal: null, requested: managed.requestedStop })
+          exitResolve = null
+        }
         reject(error)
       }
 
@@ -109,18 +147,28 @@ export class WorkspaceRuntime {
         stdoutBuffer = lines.pop() ?? ""
 
         for (const line of lines) {
-          if (!line.trim()) continue
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          lastOutput = trimmed
           this.emitLog(options.workspaceId, "info", line)
 
           if (!portFound) {
-            const portMatch = line.match(/opencode server listening on http:\/\/.+:(\d+)/i)
+            this.logger.debug({ workspaceId: options.workspaceId, line: trimmed }, "OpenCode output line")
+            // Try multiple patterns for port detection
+            const portMatch = line.match(/opencode server listening on http:\/\/.+:(\d+)/i) ||
+                             line.match(/server listening on http:\/\/.+:(\d+)/i) ||
+                             line.match(/listening on http:\/\/.+:(\d+)/i) ||
+                             line.match(/:(\d+)/i)
+                             
             if (portMatch) {
               portFound = true
-              cleanupStreams()
               child.removeListener("error", handleError)
               const port = parseInt(portMatch[1], 10)
-              this.logger.info({ workspaceId: options.workspaceId, port }, "Workspace runtime allocated port")
-              resolve({ pid: child.pid!, port })
+              this.logger.info({ workspaceId: options.workspaceId, port, matchedLine: trimmed }, "Workspace runtime allocated port - PORT DETECTED")
+              const getLastOutput = () => lastOutput.trim()
+              resolve({ pid: child.pid!, port, exitPromise, getLastOutput })
+            } else {
+              this.logger.debug({ workspaceId: options.workspaceId, line: trimmed }, "Port detection - no match in this line")
             }
           }
         }
@@ -133,7 +181,9 @@ export class WorkspaceRuntime {
         stderrBuffer = lines.pop() ?? ""
 
         for (const line of lines) {
-          if (!line.trim()) continue
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          lastOutput = `[stderr] ${trimmed}`
           this.emitLog(options.workspaceId, "error", line)
         }
       })

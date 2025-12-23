@@ -7,6 +7,7 @@ import type { InstanceData } from "../api-types"
 const DEFAULT_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
+  sessionTasks: {},
 }
 
 export class InstanceStore {

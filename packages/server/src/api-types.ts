@@ -8,6 +8,20 @@ import type {
   RecentFolder,
 } from "./config/schema"
 
+export type TaskStatus = "completed" | "interrupted" | "in-progress" | "pending"
+
+export interface Task {
+  id: string
+  title: string
+  status: TaskStatus
+  timestamp: number
+  messageIds?: string[] // IDs of messages associated with this task
+}
+
+export interface SessionTasks {
+  [sessionId: string]: Task[]
+}
+
 /**
  * Canonical HTTP/SSE contract for the CLI server.
  * These types are consumed by both the CLI implementation and any UI clients.
@@ -109,6 +123,7 @@ export type WorkspaceFileSearchResponse = FileSystemEntry[]
 export interface InstanceData {
   messageHistory: string[]
   agentModelSelections: AgentModelSelection
+  sessionTasks?: SessionTasks // Multi-task chat support: tasks per session
 }
 
 export type InstanceStreamStatus = "connecting" | "connected" | "error" | "disconnected"

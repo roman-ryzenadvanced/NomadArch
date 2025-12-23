@@ -24,6 +24,7 @@ import {
   setLoading,
   cleanupBlankSessions,
 } from "./session-state"
+import { getInstanceConfig, ensureInstanceConfigLoaded } from "./instance-config"
 import { DEFAULT_MODEL_OUTPUT_LIMIT, getDefaultModel, isModelValid } from "./session-models"
 import { normalizeMessagePart } from "./message-v2/normalizers"
 import { updateSessionInfo } from "./message-v2/session-info"
@@ -79,6 +80,11 @@ async function fetchSessions(instanceId: string): Promise<void> {
 
     const existingSessions = sessions().get(instanceId)
 
+    // Load session tasks from storage
+    await ensureInstanceConfigLoaded(instanceId)
+    const instanceData = getInstanceConfig(instanceId)
+    const sessionTasks = instanceData.sessionTasks || {}
+
     for (const apiSession of response.data) {
       const existingSession = existingSessions?.get(apiSession.id)
 
@@ -101,6 +107,7 @@ async function fetchSessions(instanceId: string): Promise<void> {
               diff: apiSession.revert.diff,
             }
           : undefined,
+        tasks: sessionTasks[apiSession.id] || [],
       })
     }
 
@@ -226,6 +233,8 @@ async function createSession(instanceId: string, agent?: string): Promise<Sessio
         inputTokens: 0,
         outputTokens: 0,
         reasoningTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
         actualUsageTokens: 0,
         modelOutputLimit: initialOutputLimit,
         contextAvailableTokens: initialContextAvailable,
@@ -284,7 +293,7 @@ async function forkSession(
     id: info.id,
     instanceId,
     title: info.title || "Forked Session",
-    parentId: info.parentID || null,
+    parentId: info.parentID || sourceSessionId,  // Fallback to source session to ensure parent-child relationship
     agent: info.agent || "",
     model: {
       providerId: info.model?.providerID || "",
@@ -329,6 +338,8 @@ async function forkSession(
       inputTokens: 0,
       outputTokens: 0,
       reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
       actualUsageTokens: 0,
       modelOutputLimit: forkOutputLimit,
       contextAvailableTokens: forkContextAvailable,

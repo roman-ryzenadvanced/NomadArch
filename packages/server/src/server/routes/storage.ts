@@ -3,7 +3,7 @@ import { z } from "zod"
 import { InstanceStore } from "../../storage/instance-store"
 import { EventBus } from "../../events/bus"
 import { ModelPreferenceSchema } from "../../config/schema"
-import type { InstanceData } from "../../api-types"
+import type { InstanceData, Task, SessionTasks } from "../../api-types"
 import { WorkspaceManager } from "../../workspaces/manager"
 
 interface RouteDeps {
@@ -12,14 +12,24 @@ interface RouteDeps {
   workspaceManager: WorkspaceManager
 }
 
+const TaskSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: z.enum(["completed", "interrupted", "in-progress", "pending"]),
+  timestamp: z.number(),
+  messageIds: z.array(z.string()).optional(),
+})
+
 const InstanceDataSchema = z.object({
   messageHistory: z.array(z.string()).default([]),
   agentModelSelections: z.record(z.string(), ModelPreferenceSchema).default({}),
+  sessionTasks: z.record(z.string(), z.array(TaskSchema)).optional(),
 })
 
 const EMPTY_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
+  sessionTasks: {},
 }
 
 export function registerStorageRoutes(app: FastifyInstance, deps: RouteDeps) {

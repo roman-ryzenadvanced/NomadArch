@@ -99,6 +99,8 @@ function createEmptyUsageState(): SessionUsageState {
     totalInputTokens: 0,
     totalOutputTokens: 0,
     totalReasoningTokens: 0,
+    totalCacheReadTokens: 0,
+    totalCacheWriteTokens: 0,
     totalCost: 0,
     actualUsageTokens: 0,
     latestMessageId: undefined,
@@ -154,6 +156,8 @@ function removeUsageEntry(state: SessionUsageState, messageId: string | undefine
   state.totalInputTokens -= existing.inputTokens
   state.totalOutputTokens -= existing.outputTokens
   state.totalReasoningTokens -= existing.reasoningTokens
+  state.totalCacheReadTokens -= existing.cacheReadTokens
+  state.totalCacheWriteTokens -= existing.cacheWriteTokens
   state.totalCost -= existing.cost
   delete state.entries[messageId]
   if (state.latestMessageId === messageId) {
@@ -520,7 +524,7 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
           draft.partIds = [...draft.partIds, partId]
         }
         const existing = draft.parts[partId]
-        const nextRevision = existing ? existing.revision + 1 : cloned.version ?? 0
+        const nextRevision = existing ? existing.revision + 1 : 0
         draft.parts[partId] = {
           id: partId,
           data: cloned,

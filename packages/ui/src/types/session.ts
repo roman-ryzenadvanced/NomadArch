@@ -15,6 +15,17 @@ export type {
 
 export type SessionStatus = "idle" | "working" | "compacting"
 
+export type TaskStatus = "completed" | "interrupted" | "in-progress" | "pending"
+
+export interface Task {
+  id: string
+  title: string
+  status: TaskStatus
+  timestamp: number
+  messageIds?: string[] // IDs of messages associated with this task
+  taskSessionId?: string // Backend session ID for this task
+}
+
 // Our client-specific Session interface extending SDK Session
 export interface Session
   extends Omit<import("@opencode-ai/sdk").Session, "projectID" | "directory" | "parentID"> {
@@ -27,6 +38,8 @@ export interface Session
   }
   version: string // Include version from SDK Session
   pendingPermission?: boolean // Indicates if session is waiting on user permission
+  tasks?: Task[] // Multi-task chat support
+  activeTaskId?: string // Track the currently active task for message isolation
 }
 
 // Adapter function to convert SDK Session to client Session

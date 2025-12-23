@@ -21,9 +21,25 @@ import { getLogger } from "./logger"
 
 const FALLBACK_API_BASE = "http://127.0.0.1:9898"
 const RUNTIME_BASE = typeof window !== "undefined" ? window.location?.origin : undefined
-const DEFAULT_BASE = typeof window !== "undefined" ? window.__CODENOMAD_API_BASE__ ?? RUNTIME_BASE ?? FALLBACK_API_BASE : FALLBACK_API_BASE
-const DEFAULT_EVENTS_PATH = typeof window !== "undefined" ? window.__CODENOMAD_EVENTS_URL__ ?? "/api/events" : "/api/events"
+const DEFAULT_BASE = typeof window !== "undefined" 
+  ? (window.__CODENOMAD_API_BASE__ ?? 
+     (window.location?.protocol === "file:" ? FALLBACK_API_BASE : (RUNTIME_BASE === "null" || !RUNTIME_BASE || RUNTIME_BASE.startsWith("file:") ? FALLBACK_API_BASE : RUNTIME_BASE)))
+  : FALLBACK_API_BASE
 const API_BASE = import.meta.env.VITE_CODENOMAD_API_BASE ?? DEFAULT_BASE
+
+function getApiOrigin(base: string): string {
+  try {
+    if (base.startsWith("http://") || base.startsWith("https://")) {
+      return new URL(base).origin
+    }
+  } catch (e) {
+    // ignore
+  }
+  return FALLBACK_API_BASE
+}
+
+const API_BASE_ORIGIN = getApiOrigin(API_BASE)
+const DEFAULT_EVENTS_PATH = typeof window !== "undefined" ? window.__CODENOMAD_EVENTS_URL__ ?? "/api/events" : "/api/events"
 const EVENTS_URL = buildEventsUrl(API_BASE, DEFAULT_EVENTS_PATH)
 
 export const CODENOMAD_API_BASE = API_BASE
@@ -32,9 +48,18 @@ function buildEventsUrl(base: string | undefined, path: string): string {
   if (path.startsWith("http://") || path.startsWith("https://")) {
     return path
   }
-  if (base) {
+  
+  let effectiveBase = base;
+  if (typeof window !== "undefined" && window.location.protocol === "file:") {
+    if (!effectiveBase || effectiveBase.startsWith("/") || effectiveBase.startsWith("file:")) {
+      effectiveBase = FALLBACK_API_BASE;
+    }
+  }
+
+  if (effectiveBase) {
+    const origin = getApiOrigin(effectiveBase)
     const normalized = path.startsWith("/") ? path : `/${path}`
-    return `${base}${normalized}`
+    return `${origin}${normalized}`
   }
   return path
 }
@@ -51,7 +76,7 @@ function logHttp(message: string, context?: Record<string, unknown>) {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const url = API_BASE ? new URL(path, API_BASE).toString() : path
+  const url = API_BASE_ORIGIN ? new URL(path, API_BASE_ORIGIN).toString() : path
   const headers: HeadersInit = {
     "Content-Type": "application/json",
     ...(init?.headers ?? {}),

@@ -1087,7 +1087,6 @@ export default function PromptInput(props: PromptInputProps) {
             </div>
           </Show>
           <div class="prompt-input-field-container">
-            <div class="prompt-input-field">
               <textarea
               ref={textareaRef}
               class={`prompt-input ${mode() === "shell" ? "shell-mode" : ""}`}
@@ -1103,7 +1102,7 @@ export default function PromptInput(props: PromptInputProps) {
               onFocus={() => setIsFocused(true)}
               onBlur={() => setIsFocused(false)}
               disabled={props.disabled}
-              rows={4}
+              rows={1}
               style={attachments().length > 0 ? { "padding-top": "8px" } : {}}
               spellcheck={false}
               autocorrect="off"
@@ -1166,7 +1165,6 @@ export default function PromptInput(props: PromptInputProps) {
                 </Show>
               </div>
             </Show>
-          </div>
         </div>
       </div>
 

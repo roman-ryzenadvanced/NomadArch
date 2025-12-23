@@ -7,6 +7,7 @@ import { messageStoreBus } from "./message-v2/bus"
 import { instances } from "./instances"
 import { showConfirmDialog } from "./alerts"
 import { getLogger } from "../lib/logger"
+import { updateInstanceConfig } from "./instance-config"
 
 const log = getLogger("session")
 
@@ -17,6 +18,8 @@ export interface SessionInfo {
   inputTokens: number
   outputTokens: number
   reasoningTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
   actualUsageTokens: number
   modelOutputLimit: number
   contextAvailableTokens: number | null
@@ -150,6 +153,29 @@ function withSession(instanceId: string, sessionId: string, updater: (session: S
     next.set(instanceId, newInstanceSessions)
     return next
   })
+
+  // Persist session tasks to storage
+  persistSessionTasks(instanceId)
+}
+
+async function persistSessionTasks(instanceId: string) {
+  try {
+    const instanceSessions = sessions().get(instanceId)
+    if (!instanceSessions) return
+
+    const sessionTasks: Record<string, any[]> = {}
+    for (const [sessionId, session] of instanceSessions) {
+      if (session.tasks && session.tasks.length > 0) {
+        sessionTasks[sessionId] = session.tasks
+      }
+    }
+
+    await updateInstanceConfig(instanceId, (draft) => {
+      draft.sessionTasks = sessionTasks
+    })
+  } catch (error) {
+    log.error("Failed to persist session tasks", error)
+  }
 }
 
 function setSessionCompactionState(instanceId: string, sessionId: string, isCompacting: boolean): void {
@@ -378,6 +404,7 @@ export {
   clearInstanceDraftPrompts,
   pruneDraftPrompts,
   withSession,
+  persistSessionTasks,
   setSessionCompactionState,
   setSessionPendingPermission,
   setActiveSession,
