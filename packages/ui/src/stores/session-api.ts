@@ -746,7 +746,12 @@ async function fetchProviders(instanceId: string): Promise<void> {
       })),
     }))
 
-    const filteredBaseProviders = providerList.filter((provider) => provider.id !== "zai")
+    // Filter out Z.AI providers from SDK to use our custom routing with full message history
+    const filteredBaseProviders = providerList.filter((provider) =>
+      !provider.id.toLowerCase().includes("zai") &&
+      !provider.id.toLowerCase().includes("z.ai") &&
+      !provider.id.toLowerCase().includes("glm")
+    )
 
     const extraProviders = await fetchExtraProviders()
     const baseProviders = removeDuplicateProviders(filteredBaseProviders, extraProviders)
