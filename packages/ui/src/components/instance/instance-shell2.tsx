@@ -1338,25 +1338,23 @@ const InstanceShell2: Component<InstanceShellProps> = (props) => {
                   <div class="flex items-center gap-2">
                     <button
                       type="button"
-                      class={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${
-                        centerTab() === "code"
+                      class={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${centerTab() === "code"
                           ? "bg-white/10 border-white/20 text-white"
                           : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
-                      }`}
+                        }`}
                       onClick={() => setCenterTab("code")}
                     >
                       Code
                     </button>
                     <button
                       type="button"
-                      class={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${
-                        centerTab() === "preview"
+                      class={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide border ${centerTab() === "preview"
                           ? "bg-white/10 border-white/20 text-white"
                           : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
-                      }`}
+                        }`}
                       onClick={() => setCenterTab("preview")}
                       disabled={!previewUrl()}
-                      title={previewUrl() ? previewUrl() : "Run build to enable preview"}
+                      title={previewUrl() || "Run build to enable preview"}
                     >
                       Preview
                     </button>

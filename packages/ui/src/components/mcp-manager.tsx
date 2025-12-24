@@ -131,7 +131,7 @@ const McpManager: Component<McpManagerProps> = (props) => {
     setError(null)
     try {
       const data = await serverApi.fetchWorkspaceMcpConfig(props.instanceId)
-      setConfig(data.config ?? { mcpServers: {} })
+      setConfig((data.config ?? { mcpServers: {} }) as McpConfig)
     } catch (err) {
       log.error("Failed to load MCP config", err)
       setError("Failed to load MCP configuration.")
