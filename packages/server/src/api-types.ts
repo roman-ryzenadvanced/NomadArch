@@ -22,6 +22,26 @@ export interface SessionTasks {
   [sessionId: string]: Task[]
 }
 
+export interface SkillSelection {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface SkillDescriptor {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface SkillDetail extends SkillDescriptor {
+  content: string
+}
+
+export interface SkillCatalogResponse {
+  skills: SkillDescriptor[]
+}
+
 /**
  * Canonical HTTP/SSE contract for the CLI server.
  * These types are consumed by both the CLI implementation and any UI clients.
@@ -120,10 +140,25 @@ export interface WorkspaceFileResponse {
 
 export type WorkspaceFileSearchResponse = FileSystemEntry[]
 
+export interface WorkspaceGitStatusEntry {
+  path: string
+  status: string
+}
+
+export interface WorkspaceGitStatus {
+  isRepo: boolean
+  branch: string | null
+  ahead: number
+  behind: number
+  changes: WorkspaceGitStatusEntry[]
+  error?: string
+}
+
 export interface InstanceData {
   messageHistory: string[]
   agentModelSelections: AgentModelSelection
   sessionTasks?: SessionTasks // Multi-task chat support: tasks per session
+  sessionSkills?: Record<string, SkillSelection[]> // Selected skills per session
 }
 
 export type InstanceStreamStatus = "connecting" | "connected" | "error" | "disconnected"

@@ -8,6 +8,8 @@ import type {
   FileSystemListResponse,
   InstanceData,
   ServerMeta,
+  SkillCatalogResponse,
+  SkillDetail,
   WorkspaceCreateRequest,
   WorkspaceDescriptor,
   WorkspaceFileResponse,
@@ -16,6 +18,7 @@ import type {
   WorkspaceLogEntry,
   WorkspaceEventPayload,
   WorkspaceEventType,
+  WorkspaceGitStatus,
 } from "../../../server/src/api-types"
 import { getLogger } from "./logger"
 
@@ -152,6 +155,9 @@ export const serverApi = {
       `/api/workspaces/${encodeURIComponent(id)}/files/content?${params.toString()}`,
     )
   },
+  fetchWorkspaceGitStatus(id: string): Promise<WorkspaceGitStatus> {
+    return request<WorkspaceGitStatus>(`/api/workspaces/${encodeURIComponent(id)}/git/status`)
+  },
 
   fetchConfig(): Promise<AppConfig> {
     return request<AppConfig>("/api/config/app")
@@ -227,6 +233,13 @@ export const serverApi = {
       onError?.()
     }
     return source
+  },
+  fetchSkillsCatalog(): Promise<SkillCatalogResponse> {
+    return request<SkillCatalogResponse>("/api/skills/catalog")
+  },
+  fetchSkillDetail(id: string): Promise<SkillDetail> {
+    const params = new URLSearchParams({ id })
+    return request<SkillDetail>(`/api/skills/detail?${params.toString()}`)
   },
 }
 

@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyReply } from "fastify"
+import { spawnSync } from "child_process"
 import { z } from "zod"
 import { WorkspaceManager } from "../../workspaces/manager"
 
@@ -99,6 +100,68 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps) {
     } catch (error) {
       return handleWorkspaceError(error, reply)
     }
+  })
+
+  app.get<{ Params: { id: string } }>("/api/workspaces/:id/git/status", async (request, reply) => {
+    const workspace = deps.workspaceManager.get(request.params.id)
+    if (!workspace) {
+      reply.code(404)
+      return { error: "Workspace not found" }
+    }
+
+    const result = spawnSync("git", ["-C", workspace.path, "status", "--porcelain=v1", "-b"], { encoding: "utf8" })
+    if (result.error) {
+      return {
+        isRepo: false,
+        branch: null,
+        ahead: 0,
+        behind: 0,
+        changes: [],
+        error: result.error.message,
+      }
+    }
+
+    if (result.status !== 0) {
+      const stderr = (result.stderr || "").toLowerCase()
+      if (stderr.includes("not a git repository")) {
+        return { isRepo: false, branch: null, ahead: 0, behind: 0, changes: [] }
+      }
+      reply.code(400)
+      return {
+        isRepo: false,
+        branch: null,
+        ahead: 0,
+        behind: 0,
+        changes: [],
+        error: result.stderr || "Unable to read git status",
+      }
+    }
+
+    const lines = (result.stdout || "").split(/\r?\n/).filter((line) => line.trim().length > 0)
+    let branch: string | null = null
+    let ahead = 0
+    let behind = 0
+    const changes: Array<{ path: string; status: string }> = []
+
+    for (const line of lines) {
+      if (line.startsWith("##")) {
+        const header = line.replace(/^##\s*/, "")
+        const [branchPart, trackingPart] = header.split("...")
+        branch = branchPart?.trim() || null
+        const tracking = trackingPart || ""
+        const aheadMatch = tracking.match(/ahead\s+(\d+)/)
+        const behindMatch = tracking.match(/behind\s+(\d+)/)
+        ahead = aheadMatch ? Number(aheadMatch[1]) : 0
+        behind = behindMatch ? Number(behindMatch[1]) : 0
+        continue
+      }
+
+      const status = line.slice(0, 2).trim() || line.slice(0, 2)
+      const path = line.slice(3).trim()
+      changes.push({ path, status })
+    }
+
+    return { isRepo: true, branch, ahead, behind, changes }
   })
 }
 

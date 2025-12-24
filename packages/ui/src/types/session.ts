@@ -24,6 +24,13 @@ export interface Task {
   timestamp: number
   messageIds?: string[] // IDs of messages associated with this task
   taskSessionId?: string // Backend session ID for this task
+  archived?: boolean
+}
+
+export interface SkillSelection {
+  id: string
+  name: string
+  description?: string
 }
 
 // Our client-specific Session interface extending SDK Session
@@ -40,6 +47,7 @@ export interface Session
   pendingPermission?: boolean // Indicates if session is waiting on user permission
   tasks?: Task[] // Multi-task chat support
   activeTaskId?: string // Track the currently active task for message isolation
+  skills?: SkillSelection[] // Selected skills for this session
 }
 
 // Adapter function to convert SDK Session to client Session
