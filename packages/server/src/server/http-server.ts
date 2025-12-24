@@ -23,6 +23,7 @@ import { registerQwenRoutes } from "./routes/qwen"
 import { registerZAIRoutes } from "./routes/zai"
 import { registerOpenCodeZenRoutes } from "./routes/opencode-zen"
 import { registerSkillsRoutes } from "./routes/skills"
+import { registerContextEngineRoutes } from "./routes/context-engine"
 import { ServerMeta } from "../api-types"
 import { InstanceStore } from "../storage/instance-store"
 
@@ -124,6 +125,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   registerZAIRoutes(app, { logger: deps.logger })
   registerOpenCodeZenRoutes(app, { logger: deps.logger })
   registerSkillsRoutes(app)
+  registerContextEngineRoutes(app)
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger })
 
 

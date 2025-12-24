@@ -19,6 +19,7 @@ import { createLogger } from "./logger"
 import { getUserConfigPath } from "./user-data"
 import { launchInBrowser } from "./launcher"
 import { startReleaseMonitor } from "./releases/release-monitor"
+import { initializeContextEngineService, shutdownContextEngineService } from "./context-engine"
 
 const require = createRequire(import.meta.url)
 
@@ -140,6 +141,16 @@ async function main() {
     logger: logger.child({ component: "instance-events" }),
   })
 
+  // Initialize Context-Engine service (lazy start - starts when first workspace opens)
+  const contextEngineService = initializeContextEngineService(
+    {
+      lazyStart: true,
+      port: 8000,
+      host: "localhost",
+    },
+    logger.child({ component: "context-engine" })
+  )
+
   const serverMeta: ServerMeta = {
     httpBaseUrl: `http://${options.host}:${options.port}`,
     eventsUrl: `/api/events`,
@@ -209,6 +220,13 @@ async function main() {
       logger.info("Workspace manager shutdown complete")
     } catch (error) {
       logger.error({ err: error }, "Workspace manager shutdown failed")
+    }
+
+    try {
+      await shutdownContextEngineService()
+      logger.info("Context-Engine shutdown complete")
+    } catch (error) {
+      logger.error({ err: error }, "Context-Engine shutdown failed")
     }
 
     releaseMonitor.stop()

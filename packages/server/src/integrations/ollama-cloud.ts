@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { getContextEngineService } from "../context-engine"
 
 export const OllamaCloudConfigSchema = z.object({
   apiKey: z.string().optional(),
@@ -208,11 +209,41 @@ export class OllamaCloudClient {
       headers["Authorization"] = `Bearer ${this.config.apiKey}`
     }
 
+    // Inject Context-Engine RAG context if available
+    let enrichedRequest = request
+    try {
+      const contextEngine = getContextEngineService()
+      if (contextEngine?.isReady()) {
+        // Get the last user message for context retrieval
+        const lastUserMessage = [...request.messages].reverse().find(m => m.role === "user")
+        if (lastUserMessage?.content) {
+          const contextBlock = await contextEngine.query(lastUserMessage.content, 4096)
+          if (contextBlock) {
+            // Clone messages and inject context into the last user message
+            const messagesWithContext = request.messages.map((msg, index) => {
+              if (msg === lastUserMessage) {
+                return {
+                  ...msg,
+                  content: `${contextBlock}\n\n${msg.content}`
+                }
+              }
+              return msg
+            })
+            enrichedRequest = { ...request, messages: messagesWithContext }
+            console.log("[OllamaCloud] Context-Engine context injected")
+          }
+        }
+      }
+    } catch (contextError) {
+      // Graceful fallback - continue without context if Context-Engine fails
+      console.warn("[OllamaCloud] Context-Engine query failed, continuing without RAG context:", contextError)
+    }
+
     try {
       const response = await this.makeRequest("/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify(request)
+        body: JSON.stringify(enrichedRequest)
       })
 
       if (!response.ok) {

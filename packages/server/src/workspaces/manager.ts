@@ -11,6 +11,7 @@ import { WorkspaceDescriptor, WorkspaceFileResponse, FileSystemEntry } from "../
 import { WorkspaceRuntime, ProcessExitInfo } from "./runtime"
 import { Logger } from "../logger"
 import { ensureWorkspaceOpencodeConfig } from "../opencode-config"
+import { getContextEngineService } from "../context-engine"
 
 const STARTUP_STABILITY_DELAY_MS = 1500
 
@@ -22,7 +23,7 @@ interface WorkspaceManagerOptions {
   logger: Logger
 }
 
-interface WorkspaceRecord extends WorkspaceDescriptor {}
+interface WorkspaceRecord extends WorkspaceDescriptor { }
 
 export class WorkspaceManager {
   private readonly workspaces = new Map<string, WorkspaceRecord>()
@@ -67,7 +68,7 @@ export class WorkspaceManager {
   }
 
   async create(folder: string, name?: string): Promise<WorkspaceDescriptor> {
- 
+
     const id = `${Date.now().toString(36)}`
     const binary = this.options.binaryRegistry.resolveDefault()
     const resolvedBinaryPath = this.resolveBinaryPath(binary.path)
@@ -126,18 +127,27 @@ export class WorkspaceManager {
       descriptor.updatedAt = new Date().toISOString()
       this.options.eventBus.publish({ type: "workspace.started", workspace: descriptor })
       this.options.logger.info({ workspaceId: id, port }, "Workspace ready")
+
+      // Trigger Context-Engine indexing (non-blocking)
+      const contextEngine = getContextEngineService()
+      if (contextEngine) {
+        contextEngine.indexPath(workspacePath).catch((error) => {
+          this.options.logger.warn({ workspaceId: id, error }, "Context-Engine indexing failed")
+        })
+      }
+
       return descriptor
     } catch (error) {
       descriptor.status = "error"
       let errorMessage = error instanceof Error ? error.message : String(error)
-      
+
       // Check for common OpenCode issues
       if (errorMessage.includes('ENOENT') || errorMessage.includes('command not found')) {
         errorMessage = `OpenCode binary not found at '${resolvedBinaryPath}'. Please install OpenCode CLI from https://opencode.ai/ and ensure it's in your PATH.`
       } else if (errorMessage.includes('health check')) {
         errorMessage = `Workspace health check failed. OpenCode started but is not responding correctly. Check OpenCode logs for details.`
       }
-      
+
       descriptor.error = errorMessage
       descriptor.updatedAt = new Date().toISOString()
       this.options.eventBus.publish({ type: "workspace.error", workspace: descriptor })
@@ -330,11 +340,11 @@ export class WorkspaceManager {
 
     for (const endpoint of endpoints) {
       const url = `http://127.0.0.1:${port}${endpoint}`
-      
+
       try {
         const controller = new AbortController()
         const timeoutId = setTimeout(() => controller.abort(), 10000) // 10 second timeout
-        
+
         const response = await fetch(url, {
           method: 'GET',
           headers: {
@@ -342,11 +352,11 @@ export class WorkspaceManager {
           },
           signal: controller.signal
         })
-        
+
         clearTimeout(timeoutId)
-        
+
         this.options.logger.debug({ workspaceId, status: response.status, url, endpoint }, "Health probe response received")
-        
+
         if (response.ok) {
           this.options.logger.info({ workspaceId, port, endpoint }, "Health check passed")
           return { ok: true }
@@ -379,7 +389,7 @@ export class WorkspaceManager {
 
   private waitForPortAvailability(port: number, timeoutMs = 5000): Promise<void> {
     this.options.logger.info({ port, timeoutMs }, "Waiting for port availability - STARTING")
-    
+
     return new Promise((resolve, reject) => {
       const deadline = Date.now() + timeoutMs
       let settled = false
@@ -398,10 +408,10 @@ export class WorkspaceManager {
         if (settled) {
           return
         }
-        
+
         attemptCount++
         this.options.logger.debug({ port, attempt: attemptCount, timeRemaining: Math.max(0, deadline - Date.now()) }, "Attempting to connect to workspace port")
-        
+
         const socket = connect({ port, host: "127.0.0.1" }, () => {
           this.options.logger.info({ port, attempt: attemptCount }, "Port is available - SUCCESS")
           cleanup()
