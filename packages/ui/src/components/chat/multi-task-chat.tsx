@@ -97,6 +97,22 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   // Message store integration
   const messageStore = () => messageStoreBus.getOrCreate(props.instanceId);
 
+  // Filter messages based on selected task - use store's session messages for the task session
+  // Must be defined before lastAssistantIndex which depends on it
+  const filteredMessageIds = createMemo(() => {
+    const task = selectedTask();
+    if (!task) return []; // Show no messages in Pipeline view
+
+    // If task has a dedicated session, get messages from the store for that session
+    if (task.taskSessionId) {
+      const store = messageStore();
+      return store.getSessionMessageIds(task.taskSessionId);
+    }
+
+    // Fallback to task.messageIds for backward compatibility
+    return task.messageIds || [];
+  });
+
   // Memoized to prevent recalculation on every render
   const lastAssistantIndex = createMemo(() => {
     const ids = filteredMessageIds();
@@ -115,21 +131,6 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
       if (msg?.role === "assistant") return i;
     }
     return -1;
-  });
-
-  // Filter messages based on selected task - use store's session messages for the task session
-  const filteredMessageIds = createMemo(() => {
-    const task = selectedTask();
-    if (!task) return []; // Show no messages in Pipeline view
-
-    // If task has a dedicated session, get messages from the store for that session
-    if (task.taskSessionId) {
-      const store = messageStore();
-      return store.getSessionMessageIds(task.taskSessionId);
-    }
-
-    // Fallback to task.messageIds for backward compatibility
-    return task.messageIds || [];
   });
 
   // Note: Auto-scroll is handled in two places:
