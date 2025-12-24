@@ -87,3 +87,20 @@ class MessageStoreBus {
 }
 
 export const messageStoreBus = new MessageStoreBus()
+
+export async function archiveMessages(instanceId: string, sessionId: string, keepLastN: number = 2): Promise<void> {
+  const store = messageStoreBus.getInstance(instanceId)
+  if (!store) return
+
+  const messageIds = store.getSessionMessageIds(sessionId)
+  if (messageIds.length <= keepLastN) return
+
+  const messagesToArchive = messageIds.slice(0, -keepLastN)
+  const archiveId = `archived_${sessionId}_${Date.now()}`
+
+  for (const messageId of messagesToArchive) {
+    store.setMessageInfo(messageId, { archived: true } as any)
+  }
+
+  log.info("Archived messages", { instanceId, sessionId, count: messagesToArchive.length, archiveId })
+}

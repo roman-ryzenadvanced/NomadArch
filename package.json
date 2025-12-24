@@ -9,8 +9,8 @@
     ]
   },
   "scripts": {
-    "dev": "npm run dev --workspace @neuralnomads/codenomad-electron-app",
-    "dev:electron": "npm run dev --workspace @neuralnomads/codenomad-electron-app",
+    "dev": "npm run dev:electron --workspace @neuralnomads/codenomad-electron-app",
+    "dev:electron": "npm run dev:electron --workspace @neuralnomads/codenomad-electron-app",
     "dev:tauri": "npm run dev --workspace @codenomad/tauri-app",
     "build": "npm run build --workspace @neuralnomads/codenomad-electron-app",
     "build:tauri": "npm run build --workspace @codenomad/tauri-app",
@@ -23,5 +23,11 @@
   "dependencies": {
     "7zip-bin": "^5.2.0",
     "google-auth-library": "^10.5.0"
+  },
+  "devDependencies": {
+    "rollup": "^4.54.0"
+  },
+  "optionalDependencies": {
+    "@esbuild/win32-x64": "^0.27.2"
   }
 }

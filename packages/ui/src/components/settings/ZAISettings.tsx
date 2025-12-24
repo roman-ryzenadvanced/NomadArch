@@ -137,7 +137,7 @@ const ZAISettings: Component = () => {
             <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4">
                 <h3 class="font-semibold text-blue-900 dark:text-blue-100 mb-2">GLM Coding Plan</h3>
                 <p class="text-sm text-blue-800 dark:text-blue-200">
-                    Z.AI provides access to Claude models through their GLM Coding Plan. Get your API key from the{' '}
+                    Z.AI provides access to GLM-4.7, GLM-4.6, GLM-4.5, and other GLM models through their PaaS/v4 API. Get your API key from the{' '}
                     <a
                         href="https://z.ai/manage-apikey/apikey-list"
                         target="_blank"
@@ -182,12 +182,11 @@ const ZAISettings: Component = () => {
                     </p>
                 </div>
 
-                {/* Endpoint */}
                 <div>
                     <label class="block font-medium mb-2">Endpoint</label>
                     <input
                         type="text"
-                        placeholder="https://api.z.ai/api/anthropic"
+                        placeholder="https://api.z.ai/api/paas/v4"
                         value={config().endpoint || ''}
                         onChange={(e) => handleConfigChange('endpoint', e.target.value)}
                         class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800"

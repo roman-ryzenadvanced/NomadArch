@@ -1,7 +1,27 @@
 .message-stream {
-  @apply flex-1 min-h-0 overflow-y-auto flex flex-col gap-0.5;
+  @apply flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-0.5;
   background-color: var(--surface-base);
   color: inherit;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-base) transparent;
+  scrollbar-gutter: stable;
+}
+
+.message-stream::-webkit-scrollbar {
+  width: 8px;
+}
+
+.message-stream::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.message-stream::-webkit-scrollbar-thumb {
+  background: var(--border-base);
+  border-radius: 4px;
+}
+
+.message-stream::-webkit-scrollbar-thumb:hover {
+  background: var(--border-base-hover);
 }
 
 .message-stream-block {

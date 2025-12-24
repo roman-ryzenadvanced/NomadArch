@@ -5,8 +5,9 @@ import AdvancedSettingsModal from "./advanced-settings-modal"
 import DirectoryBrowserDialog from "./directory-browser-dialog"
 import Kbd from "./kbd"
 import { openNativeFolderDialog, supportsNativeDialogs } from "../lib/native/native-functions"
+import { users, activeUser, refreshUsers, createUser, updateUser, deleteUser, loginUser, createGuest } from "../stores/users"
 
-const codeNomadLogo = new URL("../images/CodeNomad-Icon.png", import.meta.url).href
+const nomadArchLogo = new URL("../images/NomadArch-Icon.png", import.meta.url).href
 
 
 interface FolderSelectionViewProps {
@@ -24,9 +25,15 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
   const [focusMode, setFocusMode] = createSignal<"recent" | "new" | null>("recent")
   const [selectedBinary, setSelectedBinary] = createSignal(preferences().lastUsedBinary || "opencode")
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = createSignal(false)
+  const [showUserModal, setShowUserModal] = createSignal(false)
+  const [newUserName, setNewUserName] = createSignal("")
+  const [newUserPassword, setNewUserPassword] = createSignal("")
+  const [loginPassword, setLoginPassword] = createSignal("")
+  const [loginTargetId, setLoginTargetId] = createSignal<string | null>(null)
+  const [userError, setUserError] = createSignal<string | null>(null)
   const nativeDialogsAvailable = supportsNativeDialogs()
   let recentListRef: HTMLDivElement | undefined
- 
+
   const folders = () => recentFolders()
   const isLoading = () => Boolean(props.isLoading)
 
@@ -153,6 +160,7 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
 
   onMount(() => {
     window.addEventListener("keydown", handleKeyDown)
+    refreshUsers()
     onCleanup(() => {
       window.removeEventListener("keydown", handleKeyDown)
     })
@@ -174,7 +182,7 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
     if (isLoading()) return
     props.onSelectFolder(path, selectedBinary())
   }
- 
+
   async function handleBrowse() {
     if (isLoading()) return
     setFocusMode("new")
@@ -191,15 +199,46 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
     }
     setIsFolderBrowserOpen(true)
   }
- 
+
   function handleBrowserSelect(path: string) {
     setIsFolderBrowserOpen(false)
     handleFolderSelect(path)
   }
- 
+
   function handleBinaryChange(binary: string) {
 
     setSelectedBinary(binary)
+  }
+
+  async function handleCreateUser() {
+    const name = newUserName().trim()
+    const password = newUserPassword()
+    if (!name || password.length < 4) {
+      setUserError("Provide a name and a 4+ character password.")
+      return
+    }
+    setUserError(null)
+    await createUser(name, password)
+    setNewUserName("")
+    setNewUserPassword("")
+  }
+
+  async function handleLogin(userId: string) {
+    const password = loginTargetId() === userId ? loginPassword() : ""
+    const ok = await loginUser(userId, password)
+    if (!ok) {
+      setUserError("Invalid password.")
+      return
+    }
+    setUserError(null)
+    setLoginPassword("")
+    setLoginTargetId(null)
+    setShowUserModal(false)
+  }
+
+  async function handleGuest() {
+    await createGuest()
+    setShowUserModal(false)
   }
 
   function handleRemove(path: string, e?: Event) {
@@ -231,6 +270,15 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
           class="w-full max-w-3xl h-full px-4 sm:px-8 pb-2 flex flex-col overflow-hidden"
           aria-busy={isLoading() ? "true" : "false"}
         >
+          <div class="absolute top-4 left-6">
+            <button
+              type="button"
+              class="selector-button selector-button-secondary"
+              onClick={() => setShowUserModal(true)}
+            >
+              Users
+            </button>
+          </div>
           <Show when={props.onOpenRemoteAccess}>
             <div class="absolute top-4 right-6">
               <button
@@ -242,15 +290,23 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
               </button>
             </div>
           </Show>
-        <div class="mb-6 text-center shrink-0">
-          <div class="mb-3 flex justify-center">
-            <img src={codeNomadLogo} alt="CodeNomad logo" class="h-32 w-auto sm:h-48" loading="lazy" />
+          <div class="mb-6 text-center shrink-0">
+            <div class="mb-3 flex justify-center">
+              <img src={nomadArchLogo} alt="NomadArch logo" class="h-32 w-auto sm:h-48" loading="lazy" />
+            </div>
+            <h1 class="mb-2 text-3xl font-semibold text-primary">NomadArch</h1>
+            <p class="text-xs text-muted mb-1">Forked from OpenCode</p>
+            <Show when={activeUser()}>
+              {(user) => (
+                <p class="text-xs text-muted mb-1">
+                  Active user: <span class="text-secondary font-medium">{user().name}</span>
+                </p>
+              )}
+            </Show>
+            <p class="text-base text-secondary">Select a folder to start coding with AI</p>
           </div>
-          <h1 class="mb-2 text-3xl font-semibold text-primary">CodeNomad</h1>
-          <p class="text-base text-secondary">Select a folder to start coding with AI</p>
-        </div>
 
- 
+
           <div class="space-y-4 flex-1 min-h-0 overflow-hidden flex flex-col">
 
             <Show
@@ -419,6 +475,104 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
         onClose={() => setIsFolderBrowserOpen(false)}
         onSelect={handleBrowserSelect}
       />
+
+      <Show when={showUserModal()}>
+        <div class="modal-overlay">
+          <div class="fixed inset-0 flex items-center justify-center p-4">
+            <div class="modal-surface w-full max-w-lg p-5 flex flex-col gap-4">
+              <div class="flex items-center justify-between">
+                <h2 class="text-lg font-semibold text-primary">Users</h2>
+                <button class="selector-button selector-button-secondary" onClick={() => setShowUserModal(false)}>
+                  Close
+                </button>
+              </div>
+
+              <Show when={userError()}>
+                {(msg) => <div class="text-sm text-red-400">{msg()}</div>}
+              </Show>
+
+              <div class="space-y-2">
+                <div class="text-xs uppercase tracking-wide text-muted">Available</div>
+                <For each={users()}>
+                  {(user) => (
+                    <div class="flex items-center justify-between gap-3 px-3 py-2 rounded border border-base bg-surface-secondary">
+                      <div class="text-sm text-primary">
+                        {user.name}
+                        <Show when={user.isGuest}>
+                          <span class="ml-2 text-[10px] uppercase text-amber-400">Guest</span>
+                        </Show>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <Show when={!user.isGuest && loginTargetId() === user.id}>
+                          <input
+                            type="password"
+                            placeholder="Password"
+                            value={loginPassword()}
+                            onInput={(event) => setLoginPassword(event.currentTarget.value)}
+                            class="rounded-md bg-white/5 border border-white/10 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-blue-500/60"
+                          />
+                        </Show>
+                        <button
+                          class="selector-button selector-button-primary"
+                          onClick={() => {
+                            if (user.isGuest) {
+                              void handleLogin(user.id)
+                              return
+                            }
+                            if (loginTargetId() !== user.id) {
+                              setLoginTargetId(user.id)
+                              setLoginPassword("")
+                              return
+                            }
+                            void handleLogin(user.id)
+                          }}
+                        >
+                          {activeUser()?.id === user.id ? "Active" : loginTargetId() === user.id ? "Unlock" : "Login"}
+                        </button>
+                        <button
+                          class="selector-button selector-button-secondary"
+                          onClick={() => void deleteUser(user.id)}
+                          disabled={user.isGuest}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+
+              <div class="space-y-2">
+                <div class="text-xs uppercase tracking-wide text-muted">Create User</div>
+                <div class="flex flex-col gap-2">
+                  <input
+                    type="text"
+                    placeholder="Name"
+                    value={newUserName()}
+                    onInput={(event) => setNewUserName(event.currentTarget.value)}
+                    class="rounded-md bg-white/5 border border-white/10 px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:border-blue-500/60"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Password"
+                    value={newUserPassword()}
+                    onInput={(event) => setNewUserPassword(event.currentTarget.value)}
+                    class="rounded-md bg-white/5 border border-white/10 px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:border-blue-500/60"
+                  />
+                  <div class="flex gap-2">
+                    <button class="selector-button selector-button-primary" onClick={() => void handleCreateUser()}>
+                      Create
+                    </button>
+                    <button class="selector-button selector-button-secondary" onClick={() => void handleGuest()}>
+                      Guest Mode
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Show>
     </>
   )
 }

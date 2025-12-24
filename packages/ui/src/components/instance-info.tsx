@@ -1,7 +1,10 @@
-import { Component, For, Show, createMemo } from "solid-js"
+import { Component, For, Show, createMemo, createSignal } from "solid-js"
 import type { Instance } from "../types/instance"
 import { useOptionalInstanceMetadataContext } from "../lib/contexts/instance-metadata-context"
 import InstanceServiceStatus from "./instance-service-status"
+import DirectoryBrowserDialog from "./directory-browser-dialog"
+import { serverApi } from "../lib/api-client"
+import { showToastNotification } from "../lib/notifications"
 
 interface InstanceInfoProps {
   instance: Instance
@@ -22,6 +25,68 @@ const InstanceInfo: Component<InstanceInfoProps> = (props) => {
     const env = environmentVariables()
     return env ? Object.entries(env) : []
   })
+  const [showExportDialog, setShowExportDialog] = createSignal(false)
+  const [showImportSourceDialog, setShowImportSourceDialog] = createSignal(false)
+  const [showImportDestinationDialog, setShowImportDestinationDialog] = createSignal(false)
+  const [importSourcePath, setImportSourcePath] = createSignal<string | null>(null)
+  const [includeConfig, setIncludeConfig] = createSignal(false)
+  const [isExporting, setIsExporting] = createSignal(false)
+  const [isImporting, setIsImporting] = createSignal(false)
+
+  const handleExport = async (destination: string) => {
+    if (isExporting()) return
+    setIsExporting(true)
+    try {
+      const response = await serverApi.exportWorkspace(currentInstance().id, {
+        destination,
+        includeConfig: includeConfig(),
+      })
+      showToastNotification({
+        title: "Workspace exported",
+        message: `Export saved to ${response.destination}`,
+        variant: "success",
+        duration: 7000,
+      })
+    } catch (error) {
+      showToastNotification({
+        title: "Export failed",
+        message: error instanceof Error ? error.message : "Unable to export workspace",
+        variant: "error",
+        duration: 8000,
+      })
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
+  const handleImportDestination = async (destination: string) => {
+    const source = importSourcePath()
+    if (!source || isImporting()) return
+    setIsImporting(true)
+    try {
+      const response = await serverApi.importWorkspace({
+        source,
+        destination,
+        includeConfig: includeConfig(),
+      })
+      showToastNotification({
+        title: "Workspace imported",
+        message: `Imported workspace into ${response.path}`,
+        variant: "success",
+        duration: 7000,
+      })
+    } catch (error) {
+      showToastNotification({
+        title: "Import failed",
+        message: error instanceof Error ? error.message : "Unable to import workspace",
+        variant: "error",
+        duration: 8000,
+      })
+    } finally {
+      setIsImporting(false)
+      setImportSourcePath(null)
+    }
+  }
 
   return (
     <div class="panel">
@@ -116,6 +181,39 @@ const InstanceInfo: Component<InstanceInfoProps> = (props) => {
 
         <InstanceServiceStatus initialInstance={props.instance} class="space-y-3" />
 
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-muted uppercase tracking-wide">Workspace Export / Import</div>
+          <label class="flex items-center gap-2 text-xs text-secondary">
+            <input
+              type="checkbox"
+              checked={includeConfig()}
+              onChange={(event) => setIncludeConfig(event.currentTarget.checked)}
+            />
+            Include user config (settings, keys)
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="button-secondary"
+              disabled={isExporting()}
+              onClick={() => setShowExportDialog(true)}
+            >
+              {isExporting() ? "Exporting..." : "Export Workspace"}
+            </button>
+            <button
+              type="button"
+              class="button-secondary"
+              disabled={isImporting()}
+              onClick={() => setShowImportSourceDialog(true)}
+            >
+              {isImporting() ? "Importing..." : "Import Workspace"}
+            </button>
+          </div>
+          <div class="text-[11px] text-muted">
+            Export creates a portable folder. Import restores the workspace into a chosen destination.
+          </div>
+        </div>
+
         <Show when={isLoadingMetadata()}>
           <div class="text-xs text-muted py-1">
             <div class="flex items-center gap-1.5">
@@ -155,6 +253,37 @@ const InstanceInfo: Component<InstanceInfoProps> = (props) => {
           </div>
         </div>
       </div>
+      <DirectoryBrowserDialog
+        open={showExportDialog()}
+        title="Export workspace to folder"
+        description="Choose a destination folder for the export package."
+        onClose={() => setShowExportDialog(false)}
+        onSelect={(destination) => {
+          setShowExportDialog(false)
+          void handleExport(destination)
+        }}
+      />
+      <DirectoryBrowserDialog
+        open={showImportSourceDialog()}
+        title="Select export folder"
+        description="Pick the export folder that contains the workspace package."
+        onClose={() => setShowImportSourceDialog(false)}
+        onSelect={(source) => {
+          setShowImportSourceDialog(false)
+          setImportSourcePath(source)
+          setShowImportDestinationDialog(true)
+        }}
+      />
+      <DirectoryBrowserDialog
+        open={showImportDestinationDialog()}
+        title="Select destination folder"
+        description="Choose the folder where the workspace should be imported."
+        onClose={() => setShowImportDestinationDialog(false)}
+        onSelect={(destination) => {
+          setShowImportDestinationDialog(false)
+          void handleImportDestination(destination)
+        }}
+      />
     </div>
   )
 }

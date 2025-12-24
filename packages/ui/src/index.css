@@ -6,6 +6,7 @@
 @import './styles/markdown.css';
 @import './styles/tabs.css';
 @import './styles/antigravity.css';
+@import './styles/responsive.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -18,6 +19,7 @@
 
 
 
+html,
 body {
   font-family: var(--font-family-sans);
   font-size: var(--font-size-base);
@@ -27,14 +29,19 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--surface-base);
   color: var(--text-primary);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
 }
 
 #root {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   background-color: var(--surface-base);
+  overflow: hidden;
 }
-
 
 
 

@@ -1,4 +1,4 @@
-import { Component, createSignal, For, Show, createEffect, createMemo } from "solid-js"
+import { Component, createSignal, For, Show, createEffect, createMemo, onCleanup } from "solid-js"
 import {
   Files,
   Search,
@@ -18,6 +18,7 @@ import {
 } from "lucide-solid"
 import { serverApi } from "../../lib/api-client"
 import InstanceServiceStatus from "../instance-service-status"
+import McpManager from "../mcp-manager"
 import { catalog, catalogLoading, catalogError, loadCatalog } from "../../stores/skills"
 import { getSessionSkills, setSessionSkills } from "../../stores/session-state"
 
@@ -41,6 +42,7 @@ interface SidebarProps {
   onToggleTerminal?: () => void
   isTerminalOpen?: boolean
   onOpenAdvancedSettings?: () => void
+  requestedTab?: string | null
 }
 
 const getFileIcon = (fileName: string) => {
@@ -128,6 +130,7 @@ const FileTree: Component<{
 export const Sidebar: Component<SidebarProps> = (props) => {
   const [activeTab, setActiveTab] = createSignal("files")
   const [rootFiles, setRootFiles] = createSignal<FileNode[]>([])
+  const [lastRequestedTab, setLastRequestedTab] = createSignal<string | null>(null)
   const [searchQuery, setSearchQuery] = createSignal("")
   const [searchResults, setSearchResults] = createSignal<FileNode[]>([])
   const [searchLoading, setSearchLoading] = createSignal(false)
@@ -141,26 +144,53 @@ export const Sidebar: Component<SidebarProps> = (props) => {
   } | null>(null)
   const [gitLoading, setGitLoading] = createSignal(false)
   const [skillsFilter, setSkillsFilter] = createSignal("")
+  const FILE_CHANGE_EVENT = "opencode:workspace-files-changed"
 
-  createEffect(async () => {
-    if (props.instanceId) {
-      try {
-        const entries = await serverApi.listWorkspaceFiles(props.instanceId, ".")
-        setRootFiles(entries.map(e => ({
-          name: e.name,
-          type: e.type,
-          path: e.path
-        })))
-      } catch (e) {
-        console.error("Failed to load root files", e)
-      }
+  const openExternal = (url: string) => {
+    if (typeof window === "undefined") return
+    window.open(url, "_blank", "noopener,noreferrer")
+  }
+
+  const refreshRootFiles = async () => {
+    if (!props.instanceId) return
+    try {
+      const entries = await serverApi.listWorkspaceFiles(props.instanceId, ".")
+      setRootFiles(entries.map(e => ({
+        name: e.name,
+        type: e.type,
+        path: e.path
+      })))
+    } catch (e) {
+      console.error("Failed to load root files", e)
     }
+  }
+
+  createEffect(() => {
+    void refreshRootFiles()
+  })
+
+  createEffect(() => {
+    if (typeof window === "undefined") return
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ instanceId?: string }>).detail
+      if (!detail || detail.instanceId !== props.instanceId) return
+      void refreshRootFiles()
+    }
+    window.addEventListener(FILE_CHANGE_EVENT, handler)
+    onCleanup(() => window.removeEventListener(FILE_CHANGE_EVENT, handler))
   })
 
   createEffect(() => {
     if (activeTab() === "skills") {
       loadCatalog()
     }
+  })
+
+  createEffect(() => {
+    const nextTab = props.requestedTab ?? null
+    if (!nextTab || nextTab === lastRequestedTab()) return
+    setActiveTab(nextTab)
+    setLastRequestedTab(nextTab)
   })
 
   const filteredSkills = createMemo(() => {
@@ -410,10 +440,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
             </div>
           </Show>
           <Show when={activeTab() === "mcp"}>
-            <div class="flex flex-col gap-3">
-              <div class="text-xs uppercase tracking-wide text-zinc-500">MCP Servers</div>
-              <InstanceServiceStatus sections={["mcp"]} />
-            </div>
+            <McpManager instanceId={props.instanceId} />
           </Show>
           <Show when={activeTab() === "skills"}>
             <div class="flex flex-col gap-3">

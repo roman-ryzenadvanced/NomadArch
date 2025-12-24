@@ -24,12 +24,29 @@ const InstanceDataSchema = z.object({
   messageHistory: z.array(z.string()).default([]),
   agentModelSelections: z.record(z.string(), ModelPreferenceSchema).default({}),
   sessionTasks: z.record(z.string(), z.array(TaskSchema)).optional(),
+  sessionSkills: z
+    .record(
+      z.string(),
+      z.array(z.object({ id: z.string(), name: z.string(), description: z.string().optional() })),
+    )
+    .optional(),
+  customAgents: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        prompt: z.string(),
+      }),
+    )
+    .optional(),
 })
 
 const EMPTY_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
   sessionTasks: {},
+  sessionSkills: {},
+  customAgents: [],
 }
 
 export function registerStorageRoutes(app: FastifyInstance, deps: RouteDeps) {

@@ -3,6 +3,8 @@ import toast from 'solid-toast'
 import { Button } from '@suid/material'
 import { User, CheckCircle, XCircle, Loader, LogOut, ExternalLink } from 'lucide-solid'
 import { useQwenOAuth } from '../../lib/integrations/qwen-oauth'
+import { instances } from '../../stores/instances'
+import { fetchProviders } from '../../stores/session-api'
 
 interface QwenUser {
   id: string
@@ -17,7 +19,7 @@ interface QwenUser {
 }
 
 const QwenCodeSettings: Component = () => {
-  const { isAuthenticated, user, isLoading, signIn, signOut, createApiClient } = useQwenOAuth()
+  const { isAuthenticated, user, isLoading, signIn, signOut, tokenInfo } = useQwenOAuth()
   const [isSigningOut, setIsSigningOut] = createSignal(false)
 
   const handleSignIn = async () => {
@@ -27,6 +29,13 @@ const QwenCodeSettings: Component = () => {
         duration: 3000,
         icon: <CheckCircle class="w-4 h-4 text-green-500" />
       })
+      for (const instance of instances().values()) {
+        try {
+          await fetchProviders(instance.id)
+        } catch (error) {
+          console.error(`Failed to refresh providers for instance ${instance.id}:`, error)
+        }
+      }
     } catch (error) {
       toast.error('Failed to authenticate with Qwen Code', {
         duration: 5000,
@@ -57,6 +66,32 @@ const QwenCodeSettings: Component = () => {
 
   const formatRemainingRequests = (user: QwenUser) => {
     return `${user.limits.requests_per_day} requests/day, ${user.limits.requests_per_minute}/min`
+  }
+
+  const formatTokenExpiry = () => {
+    const token = tokenInfo()
+    if (!token) return "Token not available"
+    const createdAt = token.created_at > 1e12 ? Math.floor(token.created_at / 1000) : token.created_at
+    const expiresAt = (createdAt + token.expires_in) * 1000
+    const remainingMs = Math.max(0, expiresAt - Date.now())
+    const remainingMin = Math.floor(remainingMs / 60000)
+    return `${remainingMin} min remaining`
+  }
+
+  const tokenStatus = () => {
+    const token = tokenInfo()
+    if (!token) return "Unknown"
+    const createdAt = token.created_at > 1e12 ? Math.floor(token.created_at / 1000) : token.created_at
+    const expiresAt = (createdAt + token.expires_in) * 1000
+    return Date.now() < expiresAt ? "Active" : "Expired"
+  }
+
+  const tokenId = () => {
+    const token = tokenInfo()
+    if (!token?.access_token) return "Unavailable"
+    const value = token.access_token
+    if (value.length <= 12) return value
+    return `${value.slice(0, 6)}...${value.slice(-4)}`
   }
 
   return (
@@ -128,6 +163,16 @@ const QwenCodeSettings: Component = () => {
                         {formatRemainingRequests(user()!)}
                       </span>
                     </Show>
+                    <span class="text-xs text-green-600 dark:text-green-400">
+                      {formatTokenExpiry()}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-2 mt-2 text-xs text-green-700 dark:text-green-300">
+                    <span class="font-semibold">Token ID:</span>
+                    <span class="font-mono">{tokenId()}</span>
+                    <span class="px-2 py-0.5 rounded-full bg-green-200 dark:bg-green-800 text-green-800 dark:text-green-200">
+                      {tokenStatus()}
+                    </span>
                   </div>
                 </div>
               </div>

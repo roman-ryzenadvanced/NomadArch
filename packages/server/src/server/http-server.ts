@@ -105,7 +105,11 @@ export function createHttpServer(deps: HttpServerDeps) {
     },
   })
 
-  registerWorkspaceRoutes(app, { workspaceManager: deps.workspaceManager })
+  registerWorkspaceRoutes(app, {
+    workspaceManager: deps.workspaceManager,
+    instanceStore: deps.instanceStore,
+    configStore: deps.configStore,
+  })
   registerConfigRoutes(app, { configStore: deps.configStore, binaryRegistry: deps.binaryRegistry })
   registerFilesystemRoutes(app, { fileSystemBrowser: deps.fileSystemBrowser })
   registerMetaRoutes(app, { serverMeta: deps.serverMeta })
@@ -119,7 +123,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   registerQwenRoutes(app, { logger: deps.logger })
   registerZAIRoutes(app, { logger: deps.logger })
   registerOpenCodeZenRoutes(app, { logger: deps.logger })
-  await registerSkillsRoutes(app)
+  registerSkillsRoutes(app)
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger })
 
 

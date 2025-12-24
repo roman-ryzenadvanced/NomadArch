@@ -1,16 +1,15 @@
 import { FastifyInstance } from "fastify"
-import { ZAIClient, type ZAIConfig, type ZAIChatRequest } from "../../integrations/zai-api"
+import { ZAIClient, ZAI_MODELS, type ZAIConfig, type ZAIChatRequest, ZAIChatRequestSchema } from "../../integrations/zai-api"
 import { Logger } from "../../logger"
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs"
 import { join } from "path"
-import { homedir } from "os"
+import { getUserIntegrationsDir } from "../../user-data"
 
 interface ZAIRouteDeps {
     logger: Logger
 }
 
-// Config file path
-const CONFIG_DIR = join(homedir(), ".nomadarch")
+const CONFIG_DIR = getUserIntegrationsDir()
 const CONFIG_FILE = join(CONFIG_DIR, "zai-config.json")
 
 export async function registerZAIRoutes(
@@ -69,15 +68,7 @@ export async function registerZAIRoutes(
     // List available models
     app.get('/api/zai/models', async (request, reply) => {
         try {
-            const config = getZAIConfig()
-            if (!config.enabled) {
-                return reply.status(400).send({ error: "Z.AI is not enabled" })
-            }
-
-            const client = new ZAIClient(config)
-            const models = await client.listModels()
-
-            return { models: models.map(name => ({ name, provider: "zai" })) }
+            return { models: ZAI_MODELS.map(name => ({ name, provider: "zai" })) }
         } catch (error) {
             logger.error({ error }, "Failed to list Z.AI models")
             return reply.status(500).send({ error: "Failed to list models" })
@@ -107,8 +98,9 @@ export async function registerZAIRoutes(
                     for await (const chunk of client.chatStream(chatRequest)) {
                         reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`)
 
-                        // Check for message_stop event
-                        if (chunk.type === "message_stop") {
+                        // Check for finish_reason to end stream
+                        const finishReason = chunk.choices[0]?.finish_reason
+                        if (finishReason) {
                             reply.raw.write('data: [DONE]\n\n')
                             break
                         }
@@ -133,16 +125,15 @@ export async function registerZAIRoutes(
     logger.info("Z.AI routes registered")
 }
 
-// Configuration management functions using file-based storage
 function getZAIConfig(): ZAIConfig {
     try {
         if (existsSync(CONFIG_FILE)) {
             const data = readFileSync(CONFIG_FILE, 'utf-8')
             return JSON.parse(data)
         }
-        return { enabled: false, endpoint: "https://api.z.ai/api/anthropic", timeout: 3000000 }
+        return { enabled: false, endpoint: "https://api.z.ai/api/paas/v4", timeout: 300000 }
     } catch {
-        return { enabled: false, endpoint: "https://api.z.ai/api/anthropic", timeout: 3000000 }
+        return { enabled: false, endpoint: "https://api.z.ai/api/paas/v4", timeout: 300000 }
     }
 }
 

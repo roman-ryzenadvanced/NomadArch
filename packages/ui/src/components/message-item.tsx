@@ -2,6 +2,8 @@ import { For, Show, createSignal } from "solid-js"
 import type { MessageInfo, ClientPart } from "../types/message"
 import { partHasRenderableText } from "../types/message"
 import type { MessageRecord } from "../stores/message-v2/types"
+import { compactSession } from "../stores/session-actions"
+import { clearCompactionSuggestion } from "../stores/session-compaction"
 import MessagePart from "./message-part"
 
 interface MessageItemProps {
@@ -125,6 +127,27 @@ interface MessageItemProps {
     return null
   }
 
+  const isContextError = () => {
+    const info = props.messageInfo
+    if (!info) return false
+    const errorMessage = (info as any).error?.data?.message || (info as any).error?.message || ""
+    return (
+      errorMessage.includes("maximum context length") ||
+      errorMessage.includes("context_length_exceeded") ||
+      errorMessage.includes("token count exceeds") ||
+      errorMessage.includes("token limit")
+    )
+  }
+
+  const handleCompact = async () => {
+    try {
+      clearCompactionSuggestion(props.instanceId, props.sessionId)
+      await compactSession(props.instanceId, props.sessionId)
+    } catch (error) {
+      console.error("Failed to compact session:", error)
+    }
+  }
+
   const hasContent = () => {
     if (errorMessage() !== null) {
       return true
@@ -136,6 +159,19 @@ interface MessageItemProps {
   const isGenerating = () => {
     const info = props.messageInfo
     return !hasContent() && info && info.role === "assistant" && info.time.completed !== undefined && info.time.completed === 0
+  }
+
+  const isStreaming = () => {
+    return props.record.status === "streaming"
+  }
+
+  const currentTokenCount = () => {
+    if (!isStreaming()) return null
+    const textParts = props.parts.filter(p => p.type === "text")
+    return textParts.reduce((sum, p) => {
+      const text = (p as { text?: string }).text || ""
+      return sum + text.length
+    }, 0)
   }
 
   const handleRevert = () => {
@@ -185,7 +221,7 @@ interface MessageItemProps {
     const modelID = info.modelID || ""
     const providerID = info.providerID || ""
     if (modelID && providerID) return `${providerID}/${modelID}`
-    return modelID
+    return modelID || "unknown"
   }
 
   const agentMeta = () => {
@@ -200,6 +236,20 @@ interface MessageItemProps {
       segments.push(`Model: ${model}`)
     }
     return segments.join(" • ")
+  }
+
+  const modelBadge = () => {
+    if (isUser()) return null
+    const model = modelIdentifier()
+    if (!model) return null
+    return (
+      <span class="message-model-badge" title={`Model: ${model}`}>
+        <svg class="h-3 w-3 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+        </svg>
+        <span class="text-xs font-medium text-zinc-400">{model}</span>
+      </span>
+    )
   }
 
 
@@ -259,6 +309,11 @@ interface MessageItemProps {
               </Show>
             </button>
           </Show>
+          <Show when={modelBadge()}>
+            {(badge) => (
+              <span class="ml-2">{badge()}</span>
+            )}
+          </Show>
           <time class="message-timestamp" dateTime={timestampIso()}>{timestamp()}</time>
         </div>
 
@@ -266,13 +321,45 @@ interface MessageItemProps {
 
       <div class="pt-1 whitespace-pre-wrap break-words leading-[1.1]">
 
+        <Show when={isStreaming()}>
+          <div class="message-streaming-indicator">
+            <span class="streaming-status">
+              <span class="streaming-pulse"></span>
+              <span class="streaming-text">Thinking</span>
+            </span>
+            <Show when={currentTokenCount() !== null}>
+              {(count) => (
+                <span class="streaming-tokens">
+                  <span class="streaming-token-count">{count()}</span>
+                  <span class="streaming-token-label">tokens</span>
+                </span>
+              )}
+            </Show>
+          </div>
+        </Show>
 
         <Show when={props.isQueued && isUser()}>
           <div class="message-queued-badge">QUEUED</div>
         </Show>
 
         <Show when={errorMessage()}>
-          <div class="message-error-block">⚠️ {errorMessage()}</div>
+          <div class="message-error-block">
+            <div class="flex items-start gap-2">
+              <span>⚠️ {errorMessage()}</span>
+              <Show when={isContextError()}>
+                <button
+                  onClick={handleCompact}
+                  class="compact-button"
+                  title="Compact session to reduce context usage"
+                >
+                  <svg class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v16l6-6-6 6M4 20l6-6 6-6" />
+                  </svg>
+                  Compact
+                </button>
+              </Show>
+            </div>
+          </div>
         </Show>
 
         <Show when={isGenerating()}>

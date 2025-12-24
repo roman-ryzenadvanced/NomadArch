@@ -16,6 +16,7 @@ import { ServerMeta } from "./api-types"
 import { InstanceStore } from "./storage/instance-store"
 import { InstanceEventBridge } from "./workspaces/instance-events"
 import { createLogger } from "./logger"
+import { getUserConfigPath } from "./user-data"
 import { launchInBrowser } from "./launcher"
 import { startReleaseMonitor } from "./releases/release-monitor"
 
@@ -41,7 +42,7 @@ interface CliOptions {
 
 const DEFAULT_PORT = 9898
 const DEFAULT_HOST = "127.0.0.1"
-const DEFAULT_CONFIG_PATH = "~/.config/codenomad/config.json"
+const DEFAULT_CONFIG_PATH = getUserConfigPath()
 
 function parseCliOptions(argv: string[]): CliOptions {
   const program = new Command()

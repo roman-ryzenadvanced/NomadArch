@@ -79,6 +79,37 @@ export type WorkspaceCreateResponse = WorkspaceDescriptor
 export type WorkspaceListResponse = WorkspaceDescriptor[]
 export type WorkspaceDetailResponse = WorkspaceDescriptor
 
+export interface WorkspaceExportRequest {
+  destination: string
+  includeConfig?: boolean
+}
+
+export interface WorkspaceExportResponse {
+  destination: string
+}
+
+export interface WorkspaceImportRequest {
+  source: string
+  destination: string
+  includeConfig?: boolean
+}
+
+export type WorkspaceImportResponse = WorkspaceDescriptor
+
+export interface WorkspaceMcpConfig {
+  mcpServers?: Record<string, unknown>
+}
+
+export interface WorkspaceMcpConfigResponse {
+  path: string
+  exists: boolean
+  config: WorkspaceMcpConfig
+}
+
+export interface WorkspaceMcpConfigRequest {
+  config: WorkspaceMcpConfig
+}
+
 export interface WorkspaceDeleteResponse {
   id: string
   status: WorkspaceStatus
@@ -159,6 +190,11 @@ export interface InstanceData {
   agentModelSelections: AgentModelSelection
   sessionTasks?: SessionTasks // Multi-task chat support: tasks per session
   sessionSkills?: Record<string, SkillSelection[]> // Selected skills per session
+  customAgents?: Array<{
+    name: string
+    description?: string
+    prompt: string
+  }>
 }
 
 export type InstanceStreamStatus = "connecting" | "connected" | "error" | "disconnected"
@@ -267,6 +303,10 @@ export interface ServerMeta {
   addresses: NetworkAddress[]
   /** Optional metadata about the most recent public release. */
   latestRelease?: LatestReleaseInfo
+}
+
+export interface PortAvailabilityResponse {
+  port: number
 }
 
 export type {

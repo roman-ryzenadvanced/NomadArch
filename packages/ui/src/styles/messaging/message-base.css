@@ -53,6 +53,20 @@
   @apply text-[11px] text-[var(--text-muted)];
 }
 
+.message-model-badge {
+  @apply inline-flex items-center px-2 py-1 rounded-full border;
+  border-color: var(--border-base);
+  background-color: var(--surface-secondary);
+  color: var(--text-muted);
+  transition: all 0.2s ease;
+}
+
+.message-model-badge:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background-color: var(--surface-hover);
+}
+
 .assistant-message {
   /* gap: 0.25rem; */
   padding: 0.6rem 0.65rem;
@@ -121,6 +135,13 @@
   border-color: var(--status-error);
 }
 
+.compact-button {
+  @apply ml-2 px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-semibold hover:bg-emerald-500/30 transition-all;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .message-generating {
   @apply text-sm italic py-2;
   color: var(--text-muted);
@@ -144,6 +165,58 @@
 .generating-spinner {
   @apply inline-block;
   animation: pulse 1.5s ease-in-out infinite;
+}
+
+.message-streaming-indicator {
+  @apply inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-purple-500/50 bg-purple-500/10 mb-2;
+}
+
+.streaming-status {
+  @apply inline-flex items-center gap-2 text-sm;
+}
+
+.streaming-pulse {
+  @apply inline-block w-2 h-2 rounded-full bg-purple-500;
+  animation: streaming-pulse 1s ease-in-out infinite;
+}
+
+@keyframes streaming-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 8px 4px rgba(168, 85, 247, 0.6);
+  }
+  50% {
+    opacity: 0.6;
+    transform: scale(0.8);
+    box-shadow: 0 0 12px 6px rgba(168, 85, 247, 0.8);
+  }
+}
+
+.streaming-text {
+  @apply text-purple-400 font-semibold tracking-wide;
+  animation: streaming-text-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes streaming-text-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.streaming-tokens {
+  @apply inline-flex items-center gap-1 px-2 py-1 rounded-full bg-purple-500/20 border border-purple-500/30;
+}
+
+.streaming-token-count {
+  @apply text-purple-300 font-mono font-bold;
+}
+
+.streaming-token-label {
+  @apply text-purple-400 text-xs font-medium;
 }
 
 .message-text {

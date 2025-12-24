@@ -38,12 +38,14 @@
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
  }
 
 
  .message-stream-shell .message-stream {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-y: auto;
  }
  
  .message-timeline-sidebar {

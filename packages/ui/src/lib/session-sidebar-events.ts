@@ -1,4 +1,8 @@
-export type SessionSidebarRequestAction = "focus-agent-selector" | "focus-model-selector" | "show-session-list"
+export type SessionSidebarRequestAction =
+  | "focus-agent-selector"
+  | "focus-model-selector"
+  | "show-session-list"
+  | "show-skills"
 
 export interface SessionSidebarRequestDetail {
   instanceId: string

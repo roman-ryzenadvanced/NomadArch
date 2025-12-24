@@ -7,6 +7,9 @@ import { getSessionInfo } from "../stores/sessions"
 import { messageStoreBus } from "../stores/message-v2/bus"
 import { useScrollCache } from "../lib/hooks/use-scroll-cache"
 import type { InstanceMessageStore } from "../stores/message-v2/instance-store"
+import { getSessionStatus } from "../stores/session-status"
+import { compactSession } from "../stores/session-actions"
+import { clearCompactionSuggestion, getCompactionSuggestion } from "../stores/session-compaction"
 
 const SCROLL_SCOPE = "session"
 const SCROLL_SENTINEL_MARGIN_PX = 48
@@ -50,6 +53,10 @@ export default function MessageSection(props: MessageSectionProps) {
       modelOutputLimit: 0,
       contextAvailableTokens: null,
     },
+  )
+  const isCompacting = createMemo(() => getSessionStatus(props.instanceId, props.sessionId) === "compacting")
+  const compactionSuggestion = createMemo(() =>
+    getCompactionSuggestion(props.instanceId, props.sessionId),
   )
 
   const tokenStats = createMemo(() => {
@@ -747,6 +754,30 @@ export default function MessageSection(props: MessageSectionProps) {
     <div class="message-stream-container">
       <div class={`message-layout${hasTimelineSegments() ? " message-layout--with-timeline" : ""}`}>
         <div class="message-stream-shell" ref={setShellElement}>
+          <Show when={isCompacting()}>
+            <div class="compaction-banner" role="status" aria-live="polite">
+              <span class="spinner compaction-banner-spinner" aria-hidden="true" />
+              <span>Compacting context…</span>
+            </div>
+          </Show>
+          <Show when={!isCompacting() && compactionSuggestion()}>
+            <div class="compaction-suggestion" role="status" aria-live="polite">
+              <div class="compaction-suggestion-text">
+                <span class="compaction-suggestion-label">Compact suggested</span>
+                <span class="compaction-suggestion-message">{compactionSuggestion()!.reason}</span>
+              </div>
+              <button
+                type="button"
+                class="compaction-suggestion-action"
+                onClick={() => {
+                  clearCompactionSuggestion(props.instanceId, props.sessionId)
+                  void compactSession(props.instanceId, props.sessionId)
+                }}
+              >
+                Compact now
+              </button>
+            </div>
+          </Show>
           <div class="message-stream" ref={setContainerRef} onScroll={handleScroll} onMouseUp={handleStreamMouseUp}>
             <div ref={setTopSentinel} aria-hidden="true" style={{ height: "1px" }} />
             <Show when={!props.loading && messageIds().length === 0}>

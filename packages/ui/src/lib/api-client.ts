@@ -19,6 +19,13 @@ import type {
   WorkspaceEventPayload,
   WorkspaceEventType,
   WorkspaceGitStatus,
+  WorkspaceExportRequest,
+  WorkspaceExportResponse,
+  WorkspaceImportRequest,
+  WorkspaceImportResponse,
+  WorkspaceMcpConfigRequest,
+  WorkspaceMcpConfigResponse,
+  PortAvailabilityResponse,
 } from "../../../server/src/api-types"
 import { getLogger } from "./logger"
 
@@ -158,6 +165,27 @@ export const serverApi = {
   fetchWorkspaceGitStatus(id: string): Promise<WorkspaceGitStatus> {
     return request<WorkspaceGitStatus>(`/api/workspaces/${encodeURIComponent(id)}/git/status`)
   },
+  exportWorkspace(id: string, payload: WorkspaceExportRequest): Promise<WorkspaceExportResponse> {
+    return request<WorkspaceExportResponse>(`/api/workspaces/${encodeURIComponent(id)}/export`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  },
+  importWorkspace(payload: WorkspaceImportRequest): Promise<WorkspaceImportResponse> {
+    return request<WorkspaceImportResponse>("/api/workspaces/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  },
+  fetchWorkspaceMcpConfig(id: string): Promise<WorkspaceMcpConfigResponse> {
+    return request<WorkspaceMcpConfigResponse>(`/api/workspaces/${encodeURIComponent(id)}/mcp-config`)
+  },
+  updateWorkspaceMcpConfig(id: string, config: WorkspaceMcpConfigRequest["config"]): Promise<WorkspaceMcpConfigResponse> {
+    return request<WorkspaceMcpConfigResponse>(`/api/workspaces/${encodeURIComponent(id)}/mcp-config`, {
+      method: "PUT",
+      body: JSON.stringify({ config }),
+    })
+  },
 
   fetchConfig(): Promise<AppConfig> {
     return request<AppConfig>("/api/config/app")
@@ -240,6 +268,9 @@ export const serverApi = {
   fetchSkillDetail(id: string): Promise<SkillDetail> {
     const params = new URLSearchParams({ id })
     return request<SkillDetail>(`/api/skills/detail?${params.toString()}`)
+  },
+  fetchAvailablePort(): Promise<PortAvailabilityResponse> {
+    return request<PortAvailabilityResponse>("/api/ports/available")
   },
 }
 

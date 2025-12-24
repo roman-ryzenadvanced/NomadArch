@@ -1,13 +1,15 @@
-import { createSignal, Show, onMount, For, createMemo, createEffect } from "solid-js";
+import { createSignal, Show, onMount, For, createMemo, createEffect, onCleanup } from "solid-js";
 import { sessions, withSession, setActiveSession } from "@/stores/session-state";
 import { instances } from "@/stores/instances";
-import { sendMessage } from "@/stores/session-actions";
-import { addTask, setActiveTask } from "@/stores/task-actions";
+import { sendMessage, compactSession, updateSessionAgent, updateSessionModelForSession } from "@/stores/session-actions";
+import { addTask, setActiveTask, archiveTask } from "@/stores/task-actions";
 import { messageStoreBus } from "@/stores/message-v2/bus";
-import MessageBlockList from "@/components/message-block-list";
+import MessageBlockList, { getMessageAnchorId } from "@/components/message-block-list";
 import { formatTokenTotal } from "@/lib/formatters";
 import { addToTaskQueue, getSoloState, setActiveTaskId, toggleAutonomous, toggleAutoApproval, toggleApex } from "@/stores/solo-store";
 import { getLogger } from "@/lib/logger";
+import { clearCompactionSuggestion, getCompactionSuggestion } from "@/stores/session-compaction";
+import { emitSessionSidebarRequest } from "@/lib/session-sidebar-events";
 import {
   Command,
   Plus,
@@ -35,9 +37,17 @@ import {
   User,
   Settings,
   Key,
+  FileArchive,
+  Paperclip,
 } from "lucide-solid";
+import ModelSelector from "@/components/model-selector";
+import AgentSelector from "@/components/agent-selector";
+import AttachmentChip from "@/components/attachment-chip";
+import { createFileAttachment } from "@/types/attachment";
 import type { InstanceMessageStore } from "@/stores/message-v2/instance-store";
 import type { Task } from "@/types/session";
+
+const OPEN_ADVANCED_SETTINGS_EVENT = "open-advanced-settings";
 
 const log = getLogger("multix-chat");
 
@@ -51,15 +61,27 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   const setSelectedTaskId = (id: string | null) => setActiveTask(props.instanceId, props.sessionId, id || undefined);
   const [isSending, setIsSending] = createSignal(false);
   const [chatInput, setChatInput] = createSignal("");
+  const [isCompacting, setIsCompacting] = createSignal(false);
+  const [attachments, setAttachments] = createSignal<ReturnType<typeof createFileAttachment>[]>([]);
   let scrollContainer: HTMLDivElement | undefined;
   const [bottomSentinel, setBottomSentinel] = createSignal<HTMLDivElement | null>(null);
-  const [showApiManager, setShowApiManager] = createSignal(false);
+  const [userScrolling, setUserScrolling] = createSignal(false);
+  const [lastScrollTop, setLastScrollTop] = createSignal(0);
+  let fileInputRef: HTMLInputElement | undefined;
 
   // Scroll to bottom helper
   const scrollToBottom = () => {
-    if (scrollContainer) {
+    if (scrollContainer && !userScrolling()) {
       scrollContainer.scrollTop = scrollContainer.scrollHeight;
     }
+  };
+
+  // Track if user is manually scrolling (not at bottom)
+  const checkUserScrolling = () => {
+    if (!scrollContainer) return false;
+    const threshold = 50;
+    const isAtBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < threshold;
+    return !isAtBottom;
   };
 
   // Get current session and tasks
@@ -69,7 +91,8 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   };
 
   const tasks = () => session()?.tasks || [];
-  const selectedTask = () => tasks().find(t => t.id === selectedTaskId());
+  const visibleTasks = createMemo(() => tasks().filter((task) => !task.archived));
+  const selectedTask = () => visibleTasks().find((task) => task.id === selectedTaskId());
 
   // Message store integration
   const messageStore = () => messageStoreBus.getOrCreate(props.instanceId);
@@ -114,25 +137,41 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     return {
       used: usage?.actualUsageTokens ?? 0,
       total: usage?.totalCost ?? 0,
-      input: usage?.inputTokens ?? 0,
-      output: usage?.outputTokens ?? 0,
-      reasoning: usage?.reasoningTokens ?? 0,
-      cacheRead: usage?.cacheReadTokens ?? 0,
-      cacheWrite: usage?.cacheWriteTokens ?? 0,
+      // input: usage?.inputTokens ?? 0,
+      // output: usage?.outputTokens ?? 0,
+      // reasoning: usage?.reasoningTokens ?? 0,
+      // cacheRead: usage?.cacheReadTokens ?? 0,
+      // cacheWrite: usage?.cacheWriteTokens ?? 0,
       cost: usage?.totalCost ?? 0,
     };
   });
 
-  // Get current model from instance
+  // Get current model from active task session
   const currentModel = createMemo(() => {
-    const instance = instances().get(props.instanceId);
-    return instance?.modelId || "unknown";
+    const instanceSessions = sessions().get(props.instanceId);
+    const session = instanceSessions?.get(activeTaskSessionId());
+    return session?.model?.modelId || "unknown";
   });
 
   const activeTaskSessionId = createMemo(() => {
     const task = selectedTask();
     return task?.taskSessionId || props.sessionId;
   });
+
+  const activeTaskSession = createMemo(() => {
+    const instanceSessions = sessions().get(props.instanceId);
+    return instanceSessions?.get(activeTaskSessionId());
+  });
+
+  const currentTaskAgent = createMemo(() => activeTaskSession()?.agent || "");
+  const currentTaskModel = createMemo(() => activeTaskSession()?.model || { providerId: "", modelId: "" });
+
+  const compactionSuggestion = createMemo(() => {
+    const sessionId = activeTaskSessionId();
+    return getCompactionSuggestion(props.instanceId, sessionId);
+  });
+
+  const hasCompactionSuggestion = createMemo(() => Boolean(compactionSuggestion()));
 
   const solo = () => getSoloState(props.instanceId);
 
@@ -181,8 +220,12 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     const streaming = isAgentThinking();
     if (!streaming) return;
 
-    // During streaming, scroll periodically to keep up with content
-    const interval = setInterval(scrollToBottom, 300);
+    // During streaming, scroll periodically to keep up with content (unless user is scrolling)
+    const interval = setInterval(() => {
+      if (!userScrolling()) {
+        scrollToBottom();
+      }
+    }, 300);
     return () => clearInterval(interval);
   });
 
@@ -191,12 +234,38 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     const ids = filteredMessageIds();
     const thinking = isAgentThinking();
 
-    // Scroll when message count changes or when thinking starts
-    if (ids.length > 0 || thinking) {
+    // Scroll when message count changes or when thinking starts (unless user is scrolling)
+    if ((ids.length > 0 || thinking) && !userScrolling()) {
       requestAnimationFrame(() => {
         setTimeout(scrollToBottom, 50);
       });
     }
+  });
+
+  // Scroll event listener to detect user scrolling
+  onMount(() => {
+    const handleScroll = () => {
+      if (scrollContainer) {
+        const isScrollingUp = scrollContainer.scrollTop < lastScrollTop();
+        const isScrollingDown = scrollContainer.scrollTop > lastScrollTop();
+        setLastScrollTop(scrollContainer.scrollTop);
+
+        // If user scrolls up or scrolls away from bottom, set userScrolling flag
+        if (checkUserScrolling()) {
+          setUserScrolling(true);
+        } else {
+          // User is back at bottom, reset the flag
+          setUserScrolling(false);
+        }
+      }
+    };
+
+    const container = scrollContainer;
+    container?.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      container?.removeEventListener('scroll', handleScroll);
+    };
   });
 
   const handleSendMessage = async () => {
@@ -253,12 +322,13 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
         props.instanceId,
         targetSessionId,
         message,
-        [],
+        attachments(),
         taskId || undefined
       );
 
       log.info("sendMessage call completed");
       setChatInput("");
+      setAttachments([]);
 
       // Auto-scroll to bottom after sending
       setTimeout(scrollToBottom, 100);
@@ -268,6 +338,21 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     } finally {
       setIsSending(false);
       log.info("handleSendMessage finished");
+    }
+  };
+
+  const handleCreateTask = async () => {
+    if (isSending()) return;
+    setChatInput("");
+    try {
+      const nextIndex = tasks().length + 1;
+      const title = `Task ${nextIndex}`;
+      const result = await addTask(props.instanceId, props.sessionId, title);
+      setSelectedTaskId(result.id);
+      setTimeout(scrollToBottom, 50);
+    } catch (error) {
+      log.error("handleCreateTask failed", error);
+      console.error("[MultiTaskChat] Task creation failed:", error);
     }
   };
 
@@ -298,8 +383,64 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     }
   };
 
+  const handleOpenAdvancedSettings = () => {
+    // Dispatch custom event to trigger Advanced Settings modal from parent
+    window.dispatchEvent(new CustomEvent(OPEN_ADVANCED_SETTINGS_EVENT, {
+      detail: { instanceId: props.instanceId, sessionId: props.sessionId }
+    }));
+  };
+
+  const handleCompact = async () => {
+    const targetSessionId = activeTaskSessionId();
+    if (isCompacting()) return;
+
+    setIsCompacting(true);
+    log.info("Compacting session", { instanceId: props.instanceId, sessionId: targetSessionId });
+
+    try {
+      clearCompactionSuggestion(props.instanceId, targetSessionId);
+      await compactSession(props.instanceId, targetSessionId);
+      log.info("Session compacted successfully");
+    } catch (error) {
+      log.error("Failed to compact session", error);
+      console.error("[MultiTaskChat] Compact failed:", error);
+    } finally {
+      setIsCompacting(false);
+      log.info("Compact operation finished");
+    }
+  };
+
+  const addAttachment = (attachment: ReturnType<typeof createFileAttachment>) => {
+    setAttachments((prev) => [...prev, attachment]);
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== attachmentId));
+  };
+
+  const handleFileSelect = (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+
+    Array.from(input.files).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const buffer = reader.result instanceof ArrayBuffer ? reader.result : null;
+        const data = buffer ? new Uint8Array(buffer) : undefined;
+        const attachment = createFileAttachment(file.name, file.name, file.type || "application/octet-stream", data);
+        if (file.type.startsWith("image/") && typeof reader.result === "string") {
+          attachment.url = reader.result;
+        }
+        addAttachment(attachment);
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    input.value = "";
+  };
+
   return (
-    <main class="h-full max-h-full flex flex-col bg-[#0a0a0b] text-zinc-300 font-sans selection:bg-indigo-500/30 overflow-hidden">
+    <main class="absolute inset-0 flex flex-col bg-[#0a0a0b] text-zinc-300 font-sans selection:bg-indigo-500/30 overflow-hidden">
       {/* Header */}
       <header class="h-14 px-4 flex items-center justify-between bg-zinc-900/60 backdrop-blur-xl border-b border-white/5 relative z-30 shrink-0">
         <div class="flex items-center space-x-3">
@@ -309,6 +450,14 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
               <Zap size={10} class="text-white fill-current" />
             </div>
           </div>
+          <button
+            onClick={() => emitSessionSidebarRequest({ instanceId: props.instanceId, action: "show-skills" })}
+            class="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/5 text-zinc-400 hover:text-indigo-300 hover:border-indigo-500/30 hover:bg-indigo-500/10 transition-all"
+            title="Open Skills"
+          >
+            <Sparkles size={12} class="text-indigo-400" />
+            <span class="text-[10px] font-black uppercase tracking-tight">Skills</span>
+          </button>
 
           <Show when={selectedTaskId()}>
             <div class="flex items-center space-x-2 animate-in fade-in slide-in-from-left-2 duration-300">
@@ -351,9 +500,25 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
             </div>
           </Show>
 
-          {/* API Key Manager Button */}
+          {/* Compact Button - Context Compression & Summary */}
           <button
-            onClick={() => setShowApiManager(true)}
+            onClick={handleCompact}
+            class={`flex items-center space-x-1.5 px-2.5 py-1.5 transition-all rounded-xl active:scale-95 border ${isCompacting()
+              ? "text-blue-400 bg-blue-500/15 border-blue-500/40 animate-pulse shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+              : hasCompactionSuggestion()
+                ? "text-emerald-300 bg-emerald-500/20 border-emerald-500/50 shadow-[0_0_16px_rgba(34,197,94,0.35)] animate-pulse"
+                : "text-zinc-500 hover:text-blue-400 hover:bg-blue-500/10 border-transparent hover:border-blue-500/30"
+              }`}
+            title={isCompacting() ? "Compacting session (compressing context & creating summary)..." : "Compact session - Compress context & create summary"}
+            disabled={isCompacting()}
+          >
+            <FileArchive size={16} strokeWidth={2} />
+            <span class="text-[10px] font-bold uppercase tracking-tight">{isCompacting() ? "Compacting..." : "Compact"}</span>
+          </button>
+
+          {/* API Key Manager Button - Opens Advanced Settings */}
+          <button
+            onClick={handleOpenAdvancedSettings}
             class="p-2 text-zinc-500 hover:text-emerald-400 transition-all hover:bg-emerald-500/10 rounded-xl active:scale-90"
             title="API Key Manager"
           >
@@ -369,7 +534,7 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
       </header>
 
       {/* Task Tabs (Horizontal Scroll) */}
-      <Show when={tasks().length > 0}>
+      <Show when={visibleTasks().length > 0}>
         <div class="flex items-center bg-[#0a0a0b] border-b border-white/5 px-2 py-2 space-x-1.5 overflow-x-auto custom-scrollbar-hidden no-scrollbar shrink-0">
           <button
             onClick={() => setSelectedTaskId(null)}
@@ -385,7 +550,7 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
           <div class="w-px h-4 bg-white/10 shrink-0 mx-0.5" />
 
           <div class="flex items-center space-x-1.5 overflow-x-auto no-scrollbar">
-            <For each={tasks()}>
+            <For each={visibleTasks()}>
               {(task) => (
                 <button
                   onClick={() => setSelectedTaskId(task.id)}
@@ -399,6 +564,18 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                       "bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.4)] animate-pulse"
                     }`} />
                   <span class="truncate">{task.title}</span>
+                  <span
+                    role="button"
+                    tabindex={0}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      archiveTask(props.instanceId, props.sessionId, task.id);
+                    }}
+                    class="opacity-0 group-hover:opacity-100 text-zinc-600 hover:text-zinc-200 transition-colors"
+                    title="Archive task"
+                  >
+                    <X size={12} />
+                  </span>
                   <Show when={selectedTaskId() === task.id}>
                     <div class="ml-1 w-1 h-1 bg-indigo-400 rounded-full animate-ping" />
                   </Show>
@@ -409,14 +586,32 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
 
           <button
             onClick={() => {
-              setChatInput("");
-              setSelectedTaskId(null);
+              handleCreateTask();
             }}
             class="flex items-center justify-center w-8 h-8 rounded-xl text-zinc-500 hover:text-indigo-400 hover:bg-indigo-500/10 transition-all shrink-0 ml-1 border border-transparent hover:border-indigo-500/20"
             title="New Task"
           >
             <Plus size={16} strokeWidth={3} />
           </button>
+        </div>
+      </Show>
+
+      <Show when={selectedTask()}>
+        <div class="px-4 py-3 border-b border-white/5 bg-zinc-950/40">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <AgentSelector
+              instanceId={props.instanceId}
+              sessionId={activeTaskSessionId()}
+              currentAgent={currentTaskAgent()}
+              onAgentChange={(agent) => updateSessionAgent(props.instanceId, activeTaskSessionId(), agent)}
+            />
+            <ModelSelector
+              instanceId={props.instanceId}
+              sessionId={activeTaskSessionId()}
+              currentModel={currentTaskModel()}
+              onModelChange={(model) => updateSessionModelForSession(props.instanceId, activeTaskSessionId(), model)}
+            />
+          </div>
         </div>
       </Show>
 
@@ -428,6 +623,18 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
             ref={scrollContainer}
             class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar"
           >
+            <Show when={hasCompactionSuggestion()}>
+              <div class="mx-3 mt-3 mb-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200 flex items-center justify-between gap-3">
+                <span class="font-semibold">Compact suggested: {compactionSuggestion()?.reason}</span>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+                  onClick={handleCompact}
+                >
+                  Compact now
+                </button>
+              </div>
+            </Show>
             <Show when={!selectedTaskId()} fallback={
               <div class="p-3 pb-4 overflow-x-hidden">
                 <MessageBlockList
@@ -456,12 +663,12 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                     <span class="text-[10px] font-bold text-zinc-600 uppercase tracking-widest">Active Threads</span>
                     <div class="h-px flex-1 bg-white/5 mx-4" />
                     <span class="text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
-                      {tasks().length}
+                      {visibleTasks().length}
                     </span>
                   </div>
 
                   <div class="grid gap-3">
-                    <For each={tasks()} fallback={
+                    <For each={visibleTasks()} fallback={
                       <div class="group relative p-8 rounded-3xl border border-dashed border-white/5 bg-zinc-900/20 flex flex-col items-center justify-center text-center space-y-4 transition-all hover:bg-zinc-900/40 hover:border-white/10">
                         <div class="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-zinc-600 group-hover:text-indigo-400 group-hover:scale-110 transition-all duration-500">
                           <Plus size={24} strokeWidth={1.5} />
@@ -491,7 +698,21 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                               <span>{task.messageIds?.length || 0} messages</span>
                             </div>
                           </div>
-                          <ChevronRight size={16} class="text-zinc-700 group-hover:text-indigo-400 group-hover:translate-x-1 transition-all" />
+                          <div class="flex items-center space-x-2">
+                            <span
+                              role="button"
+                              tabindex={0}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                archiveTask(props.instanceId, props.sessionId, task.id);
+                              }}
+                              class="text-zinc-600 hover:text-zinc-200 transition-colors"
+                              title="Archive task"
+                            >
+                              <X size={14} />
+                            </span>
+                            <ChevronRight size={16} class="text-zinc-700 group-hover:text-indigo-400 group-hover:translate-x-1 transition-all" />
+                          </div>
                         </button>
                       )}
                     </For>
@@ -572,19 +793,21 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                       <span class="text-[9px] font-bold text-indigo-400">{isAgentThinking() ? "THINKING" : "SENDING"}</span>
                     </div>
                   </Show>
-                  {/* STOP button */}
-                  <Show when={isAgentThinking()}>
-                    <button
-                      onClick={handleStopAgent}
-                      class="flex items-center space-x-1 px-2 py-0.5 bg-rose-500/20 hover:bg-rose-500/30 rounded border border-rose-500/40 text-[9px] font-bold text-rose-400 transition-all"
-                      title="Stop agent"
-                    >
-                      <StopCircle size={10} />
-                      <span>STOP</span>
-                    </button>
-                  </Show>
                 </div>
               </div>
+
+              <Show when={attachments().length > 0}>
+                <div class="flex flex-wrap gap-2 mb-2">
+                  <For each={attachments()}>
+                    {(attachment) => (
+                      <AttachmentChip
+                        attachment={attachment}
+                        onRemove={() => removeAttachment(attachment.id)}
+                      />
+                    )}
+                  </For>
+                </div>
+              </Show>
 
               {/* Text Input */}
               <textarea
@@ -601,49 +824,32 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
               <div class="flex items-center justify-between pt-2 border-t border-white/5 mt-2">
                 <div class="flex items-center space-x-2 flex-wrap gap-y-1">
                   {/* Detailed token stats */}
-                  <Show when={tokenStats().input > 0 || tokenStats().output > 0}>
-                    <div class="flex items-center space-x-1.5">
-                      <span class="text-[8px] font-bold text-zinc-600 uppercase">INPUT</span>
-                      <span class="text-[9px] font-bold text-zinc-400">{tokenStats().input.toLocaleString()}</span>
-                    </div>
-                    <div class="w-px h-3 bg-zinc-800" />
-                    <div class="flex items-center space-x-1.5">
-                      <span class="text-[8px] font-bold text-zinc-600 uppercase">OUTPUT</span>
-                      <span class="text-[9px] font-bold text-zinc-400">{tokenStats().output.toLocaleString()}</span>
-                    </div>
-                    <Show when={tokenStats().reasoning > 0}>
-                      <div class="w-px h-3 bg-zinc-800" />
-                      <div class="flex items-center space-x-1.5">
-                        <span class="text-[8px] font-bold text-zinc-600 uppercase">REASONING</span>
-                        <span class="text-[9px] font-bold text-amber-400">{tokenStats().reasoning.toLocaleString()}</span>
-                      </div>
-                    </Show>
-                    <Show when={tokenStats().cacheRead > 0}>
-                      <div class="w-px h-3 bg-zinc-800" />
-                      <div class="flex items-center space-x-1.5">
-                        <span class="text-[8px] font-bold text-zinc-600 uppercase">CACHE READ</span>
-                        <span class="text-[9px] font-bold text-emerald-400">{tokenStats().cacheRead.toLocaleString()}</span>
-                      </div>
-                    </Show>
-                    <Show when={tokenStats().cacheWrite > 0}>
-                      <div class="w-px h-3 bg-zinc-800" />
-                      <div class="flex items-center space-x-1.5">
-                        <span class="text-[8px] font-bold text-zinc-600 uppercase">CACHE WRITE</span>
-                        <span class="text-[9px] font-bold text-cyan-400">{tokenStats().cacheWrite.toLocaleString()}</span>
-                      </div>
-                    </Show>
-                    <div class="w-px h-3 bg-zinc-800" />
-                    <div class="flex items-center space-x-1.5">
-                      <span class="text-[8px] font-bold text-zinc-600 uppercase">COST</span>
-                      <span class="text-[9px] font-bold text-violet-400">${tokenStats().cost.toFixed(4)}</span>
-                    </div>
-                    <div class="w-px h-3 bg-zinc-800" />
-                    <div class="flex items-center space-x-1.5">
-                      <span class="text-[8px] font-bold text-zinc-600 uppercase">MODEL</span>
-                      <span class="text-[9px] font-bold text-indigo-400">{currentModel()}</span>
-                    </div>
-                  </Show>
-                  <Show when={!(tokenStats().input > 0 || tokenStats().output > 0)}>
+                  {/* Detailed breakdown not available */}
+                  <div class="flex items-center space-x-1.5">
+                    <span class="text-[8px] font-bold text-zinc-600 uppercase">COST</span>
+                    <span class="text-[9px] font-bold text-violet-400">${tokenStats().cost.toFixed(4)}</span>
+                  </div>
+                  <div class="w-px h-3 bg-zinc-800" />
+                  <div class="flex items-center space-x-1.5">
+                    <span class="text-[8px] font-bold text-zinc-600 uppercase">MODEL</span>
+                    <span class="text-[9px] font-bold text-indigo-400">{currentModel()}</span>
+                  </div>
+                  <div class="flex items-center space-x-1.5">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      class="sr-only"
+                      onChange={handleFileSelect}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef?.click()}
+                      class="text-zinc-600 hover:text-indigo-300 transition-colors p-1"
+                      title="Attach files"
+                    >
+                      <Paperclip size={14} />
+                    </button>
                     <button class="text-zinc-600 hover:text-zinc-400 transition-colors p-1">
                       <Hash size={14} />
                     </button>
@@ -655,23 +861,35 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                       <kbd class="px-1.5 py-0.5 bg-zinc-800 rounded text-[9px] font-bold border border-white/5">ENTER</kbd>
                       <span class="text-[9px]">to send</span>
                     </div>
-                  </Show>
+                  </div>
                 </div>
 
-                <button
-                  onClick={handleSendMessage}
-                  disabled={!chatInput().trim() || isSending()}
-                  class="px-4 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-30 disabled:cursor-not-allowed flex items-center space-x-1.5"
-                >
-                  <Show when={isSending()} fallback={
-                    <>
-                      <span>{selectedTaskId() ? "Update Task" : "Launch Task"}</span>
-                      <ArrowUp size={12} strokeWidth={3} />
-                    </>
-                  }>
-                    <Loader2 size={12} class="animate-spin" />
+                <div class="flex items-center space-x-2">
+                  <Show when={isAgentThinking() || isSending()}>
+                    <button
+                      onClick={handleStopAgent}
+                      class="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-all border border-rose-500/30"
+                      title="Stop response"
+                    >
+                      <StopCircle size={12} class="inline-block mr-1" />
+                      Stop
+                    </button>
                   </Show>
-                </button>
+                  <button
+                    onClick={handleSendMessage}
+                    disabled={!chatInput().trim() || isSending()}
+                    class="px-4 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-30 disabled:cursor-not-allowed flex items-center space-x-1.5"
+                  >
+                    <Show when={isSending()} fallback={
+                      <>
+                        <span>{selectedTaskId() ? "Update Task" : "Launch Task"}</span>
+                        <ArrowUp size={12} strokeWidth={3} />
+                      </>
+                    }>
+                      <Loader2 size={12} class="animate-spin" />
+                    </Show>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -679,30 +897,37 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
 
         {/* Message Navigation Sidebar - YOU/ASST labels with hover preview */}
         <Show when={selectedTaskId() && filteredMessageIds().length > 0}>
-          <div class="w-14 shrink-0 bg-zinc-900/40 border-l border-white/5 overflow-y-auto py-2 px-1.5 flex flex-col items-center gap-1">
+          <div class="w-14 shrink-0 bg-zinc-900/40 border-l border-white/5 overflow-hidden py-2 px-1.5 flex flex-col items-center gap-1">
             <For each={filteredMessageIds()}>
               {(messageId, index) => {
                 const msg = () => messageStore().getMessage(messageId);
                 const isUser = () => msg()?.role === "user";
                 const [showPreview, setShowPreview] = createSignal(false);
 
-                // Get message preview text (first 100 chars)
+                // Get message preview text (first 150 chars)
                 const previewText = () => {
                   const message = msg();
                   if (!message) return "";
-                  const content = message.parts?.[0]?.content || message.content || "";
+                  const content = (message.parts?.[0] as any)?.text || (message.parts?.[0] as any)?.content || (message as any).content || "";
                   const text = typeof content === "string" ? content : JSON.stringify(content);
-                  return text.length > 100 ? text.substring(0, 100) + "..." : text;
+                  return text.length > 150 ? text.substring(0, 150) + "..." : text;
+                };
+
+                const handleTabClick = () => {
+                  const anchorId = getMessageAnchorId(messageId);
+                  const element = scrollContainer?.querySelector(`#${anchorId}`);
+                  if (element) {
+                    element.scrollIntoView({ behavior: "smooth", block: "center" });
+                    // Highlight the message briefly
+                    element.classList.add("message-highlight");
+                    setTimeout(() => element.classList.remove("message-highlight"), 2000);
+                  }
                 };
 
                 return (
                   <div class="relative group">
                     <button
-                      onClick={() => {
-                        // Scroll to message
-                        const element = document.getElementById(`msg-${messageId}`);
-                        element?.scrollIntoView({ behavior: "smooth", block: "center" });
-                      }}
+                      onClick={handleTabClick}
                       onMouseEnter={() => setShowPreview(true)}
                       onMouseLeave={() => setShowPreview(false)}
                       class={`w-10 py-1.5 rounded text-[8px] font-black uppercase transition-all cursor-pointer ${isUser()
@@ -715,11 +940,16 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
 
                     {/* Hover Preview Tooltip */}
                     <Show when={showPreview()}>
-                      <div class="absolute right-full mr-2 top-0 w-64 max-h-32 overflow-hidden bg-zinc-900 border border-white/10 rounded-lg shadow-xl p-2 z-50 animate-in fade-in slide-in-from-right-2 duration-150">
-                        <div class={`text-[9px] font-bold uppercase mb-1 ${isUser() ? "text-indigo-400" : "text-emerald-400"}`}>
-                          {isUser() ? "You" : "Assistant"} • Message {index() + 1}
+                      <div class="absolute right-full mr-2 top-0 w-72 max-h-40 overflow-y-auto bg-zinc-900 border border-white/10 rounded-lg shadow-xl p-3 z-50 animate-in fade-in slide-in-from-right-2 duration-150 custom-scrollbar">
+                        <div class="flex items-center justify-between mb-2">
+                          <div class={`text-[9px] font-bold uppercase ${isUser() ? "text-indigo-400" : "text-emerald-400"}`}>
+                            {isUser() ? "You" : "Assistant"} • Msg {index() + 1}
+                          </div>
+                          <div class="text-[8px] text-zinc-600">
+                            {msg()?.status === "streaming" ? "• Streaming" : ""}
+                          </div>
                         </div>
-                        <p class="text-[11px] text-zinc-300 leading-relaxed line-clamp-4">
+                        <p class="text-[10px] text-zinc-300 leading-relaxed whitespace-pre-wrap">
                           {previewText()}
                         </p>
                       </div>
@@ -732,79 +962,7 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
         </Show>
       </div>
 
-      {/* API Key Manager Modal */}
-      <Show when={showApiManager()}>
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowApiManager(false)}>
-          <div class="w-full max-w-2xl bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            <header class="px-6 py-4 border-b border-white/10 flex items-center justify-between">
-              <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center">
-                  <Key size={20} class="text-white" />
-                </div>
-                <div>
-                  <h2 class="text-lg font-bold text-white">API Key Manager</h2>
-                  <p class="text-xs text-zinc-500">Manage your access tokens for various AI providers</p>
-                </div>
-              </div>
-              <button onClick={() => setShowApiManager(false)} class="p-2 hover:bg-white/10 rounded-lg transition-colors">
-                <X size={20} class="text-zinc-400" />
-              </button>
-            </header>
 
-            <div class="flex h-[400px]">
-              {/* Sidebar */}
-              <div class="w-48 bg-zinc-950/50 border-r border-white/5 p-3 space-y-1">
-                <div class="text-[10px] font-bold text-zinc-600 uppercase tracking-widest px-2 py-1">Built-in</div>
-                <button class="w-full text-left px-3 py-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-sm font-medium">
-                  NomadArch (Free)
-                </button>
-                <button class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 text-zinc-400 hover:text-white text-sm font-medium transition-colors">
-                  Ollama Cloud
-                </button>
-                <button class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 text-zinc-400 hover:text-white text-sm font-medium transition-colors">
-                  OpenAI
-                </button>
-                <button class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 text-zinc-400 hover:text-white text-sm font-medium transition-colors">
-                  Anthropic
-                </button>
-                <button class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 text-zinc-400 hover:text-white text-sm font-medium transition-colors">
-                  OpenRouter
-                </button>
-                <div class="text-[10px] font-bold text-zinc-600 uppercase tracking-widest px-2 py-1 mt-4">Custom</div>
-                <button class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 text-zinc-400 hover:text-white text-sm font-medium transition-colors flex items-center space-x-2">
-                  <Plus size={14} />
-                  <span>Add Custom Provider</span>
-                </button>
-              </div>
-
-              {/* Content */}
-              <div class="flex-1 p-6 flex flex-col items-center justify-center">
-                <div class="w-16 h-16 rounded-2xl bg-emerald-500/20 flex items-center justify-center mb-4">
-                  <Shield size={32} class="text-emerald-400" />
-                </div>
-                <h3 class="text-xl font-bold text-white mb-2">NomadArch Managed Models</h3>
-                <p class="text-sm text-zinc-400 text-center max-w-sm mb-6">
-                  These models are provided free of charge as part of the NomadArch platform. No API key or configuration is required to use them.
-                </p>
-                <div class="bg-zinc-800/50 rounded-xl p-4 w-full max-w-sm space-y-3">
-                  <div class="flex justify-between text-sm">
-                    <span class="text-zinc-500">Providers</span>
-                    <span class="text-white font-medium">Qwen, DeepSeek, Google</span>
-                  </div>
-                  <div class="flex justify-between text-sm">
-                    <span class="text-zinc-500">Rate Limit</span>
-                    <span class="text-white font-medium">Generous / Unlimited</span>
-                  </div>
-                  <div class="flex justify-between text-sm">
-                    <span class="text-zinc-500">Status</span>
-                    <span class="text-emerald-400 font-bold">ACTIVE</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Show>
-    </main>
+    </main >
   );
 }

@@ -4,6 +4,7 @@ import { resolve } from "path"
 
 export default defineConfig({
   root: "./src/renderer",
+  publicDir: resolve(__dirname, "./public"),
   plugins: [solid()],
   css: {
     postcss: "./postcss.config.js",
@@ -20,10 +21,11 @@ export default defineConfig({
     noExternal: ["lucide-solid"],
   },
   server: {
-    port: 3000,
+    port: Number(process.env.VITE_PORT ?? 3000),
   },
   build: {
-    outDir: "dist",
+    outDir: resolve(__dirname, "dist"),
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       input: {
         main: resolve(__dirname, "./src/renderer/index.html"),

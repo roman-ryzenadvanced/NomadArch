@@ -4,6 +4,7 @@ const [hasInstances, setHasInstances] = createSignal(false)
 const [selectedFolder, setSelectedFolder] = createSignal<string | null>(null)
 const [isSelectingFolder, setIsSelectingFolder] = createSignal(false)
 const [showFolderSelection, setShowFolderSelection] = createSignal(false)
+const [showFolderSelectionOnStart, setShowFolderSelectionOnStart] = createSignal(true)
 
 const [instanceTabOrder, setInstanceTabOrder] = createSignal<string[]>([])
 const [sessionTabOrder, setSessionTabOrder] = createSignal<Map<string, string[]>>(new Map())
@@ -29,6 +30,8 @@ export {
   setIsSelectingFolder,
   showFolderSelection,
   setShowFolderSelection,
+  showFolderSelectionOnStart,
+  setShowFolderSelectionOnStart,
   instanceTabOrder,
   setInstanceTabOrder,
   sessionTabOrder,

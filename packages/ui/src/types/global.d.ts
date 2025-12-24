@@ -26,6 +26,13 @@ declare global {
     onCliError?: (callback: (data: unknown) => void) => () => void
     getCliStatus?: () => Promise<unknown>
     openDialog?: (options: ElectronDialogOptions) => Promise<ElectronDialogResult>
+    listUsers?: () => Promise<Array<{ id: string; name: string; isGuest?: boolean }>>
+    getActiveUser?: () => Promise<{ id: string; name: string; isGuest?: boolean } | null>
+    createUser?: (payload: { name: string; password: string }) => Promise<{ id: string; name: string; isGuest?: boolean }>
+    updateUser?: (payload: { id: string; name?: string; password?: string }) => Promise<{ id: string; name: string; isGuest?: boolean }>
+    deleteUser?: (payload: { id: string }) => Promise<{ success: boolean }>
+    createGuest?: () => Promise<{ id: string; name: string; isGuest?: boolean }>
+    loginUser?: (payload: { id: string; password?: string }) => Promise<{ success: boolean; user?: { id: string; name: string; isGuest?: boolean } }>
   }
 
   interface TauriDialogModule {

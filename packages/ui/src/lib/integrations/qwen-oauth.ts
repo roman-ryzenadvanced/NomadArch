@@ -4,8 +4,8 @@
  */
 
 import { nanoid } from 'nanoid'
-import type { AxiosInstance, AxiosResponse } from 'axios'
 import { createSignal, onMount } from 'solid-js'
+import { getUserScopedKey } from "../user-storage"
 
 // Configuration schema
 export interface QwenConfig {
@@ -13,6 +13,7 @@ export interface QwenConfig {
   redirectUri?: string
   scope?: string
   baseUrl?: string
+  apiBaseUrl?: string
 }
 
 export interface QwenAuthToken {
@@ -22,6 +23,7 @@ export interface QwenAuthToken {
   refresh_token?: string
   scope?: string
   created_at: number
+  resource_url?: string
 }
 
 export interface QwenUser {
@@ -43,82 +45,77 @@ export interface QwenOAuthState {
   redirect_uri: string
 }
 
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
 export class QwenOAuthManager {
-  private config: Required<QwenConfig>
-  private tokenStorageKey = 'qwen_oauth_token'
-  private userStorageKey = 'qwen_user_info'
+  private config: { clientId: string; redirectUri: string; scope: string; baseUrl: string }
+  private tokenStorageKey = getUserScopedKey('qwen_oauth_token')
+  private userStorageKey = getUserScopedKey('qwen_user_info')
 
   constructor(config: QwenConfig = {}) {
     this.config = {
       clientId: config.clientId || 'qwen-code-client',
       redirectUri: config.redirectUri || `${window.location.origin}/auth/qwen/callback`,
-      scope: config.scope || 'read write',
-      baseUrl: config.baseUrl || 'https://qwen.ai'
+      scope: config.scope || 'openid profile email model.completion',
+      baseUrl: config.apiBaseUrl || config.baseUrl || ''
     }
   }
 
   /**
-   * Generate OAuth URL for authentication
+   * Request device authorization for Qwen OAuth
    */
-  async generateAuthUrl(): Promise<{ url: string; state: QwenOAuthState }> {
-    const state = await this.generateOAuthState()
-    const params = new URLSearchParams({
-      response_type: 'code',
-      client_id: this.config.clientId,
-      redirect_uri: this.config.redirectUri,
-      scope: this.config.scope,
-      state: state.state,
-      code_challenge: state.code_challenge,
-      code_challenge_method: 'S256'
+  async requestDeviceAuthorization(codeChallenge: string): Promise<{
+    device_code: string
+    user_code: string
+    verification_uri: string
+    verification_uri_complete: string
+    expires_in: number
+  }> {
+    const response = await fetch(`${this.config.baseUrl}/api/qwen/oauth/device`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256'
+      })
     })
 
-    const authUrl = `${this.config.baseUrl}/oauth/authorize?${params.toString()}`
-    
-    return {
-      url: authUrl,
-      state
+    if (!response.ok) {
+      const message = await response.text()
+      throw new Error(`Device authorization failed: ${message}`)
     }
+
+    return await response.json()
   }
 
   /**
-   * Exchange authorization code for access token
+   * Poll device token endpoint
    */
-  async exchangeCodeForToken(code: string, state: string): Promise<QwenAuthToken> {
-    const storedState = this.getOAuthState(state)
-    if (!storedState) {
-      throw new Error('Invalid OAuth state')
-    }
-
-    try {
-      const response = await fetch(`${this.config.baseUrl}/oauth/token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          client_id: this.config.clientId,
-          code,
-          redirect_uri: this.config.redirectUri,
-          code_verifier: storedState.code_verifier
-        })
+  async pollDeviceToken(deviceCode: string, codeVerifier: string): Promise<any> {
+    const response = await fetch(`${this.config.baseUrl}/api/qwen/oauth/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        device_code: deviceCode,
+        code_verifier: codeVerifier
       })
+    })
 
-      if (!response.ok) {
-        throw new Error(`Token exchange failed: ${response.statusText}`)
-      }
-
-      const tokenData = await response.json()
-      const token = this.parseTokenResponse(tokenData)
-      
-      // Store token
-      this.storeToken(token)
-      this.clearOAuthState(state)
-      
-      return token
-    } catch (error) {
-      this.clearOAuthState(state)
-      throw error
+    const rawText = await response.text()
+    try {
+      return JSON.parse(rawText)
+    } catch {
+      throw new Error(`Token poll failed: ${rawText}`)
     }
   }
 
@@ -132,14 +129,12 @@ export class QwenOAuthManager {
     }
 
     try {
-      const response = await fetch(`${this.config.baseUrl}/oauth/token`, {
+      const response = await fetch(`${this.config.baseUrl}/api/qwen/oauth/refresh`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Type': 'application/json',
         },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          client_id: this.config.clientId,
+        body: JSON.stringify({
           refresh_token: currentToken.refresh_token
         })
       })
@@ -151,7 +146,7 @@ export class QwenOAuthManager {
       const tokenData = await response.json()
       const token = this.parseTokenResponse(tokenData)
       this.storeToken(token)
-      
+
       return token
     } catch (error) {
       // If refresh fails, clear stored token
@@ -169,17 +164,28 @@ export class QwenOAuthManager {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.config.baseUrl}/api/user`, {
-      headers: {
-        'Authorization': `Bearer ${token.access_token}`
+    try {
+      const response = await fetch(`/api/qwen/user`, {
+        headers: {
+          'Authorization': `Bearer ${token.access_token}`
+        }
+      })
+      if (!response.ok) {
+        throw new Error(`Failed to fetch user info: ${response.statusText}`)
       }
-    })
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch user info: ${response.statusText}`)
+      const data = await response.json()
+      return data.user || data
+    } catch {
+      return {
+        id: 'qwen-oauth',
+        username: 'Qwen OAuth',
+        tier: 'Free',
+        limits: {
+          requests_per_day: 0,
+          requests_per_minute: 0
+        }
+      }
     }
-
-    return await response.json()
   }
 
   /**
@@ -191,11 +197,7 @@ export class QwenOAuthManager {
       return null
     }
 
-    // Check if token is expired (with 5-minute buffer)
-    const now = Date.now()
-    const expiresAt = (token.created_at + token.expires_in) * 1000 - 300000 // 5 min buffer
-    
-    if (now >= expiresAt) {
+    if (this.isTokenExpired(token)) {
       try {
         return await this.refreshToken()
       } catch (error) {
@@ -205,37 +207,6 @@ export class QwenOAuthManager {
     }
 
     return token
-  }
-
-  /**
-   * Create authenticated HTTP client
-   */
-  createApiClient(): AxiosInstance {
-    const axios = require('axios') as any
-    
-    return axios.create({
-      baseURL: `${this.config.baseUrl}/api`,
-      timeout: 30000,
-      headers: {
-        'Content-Type': 'application/json'
-      }
-    })
-  }
-
-  /**
-   * Make authenticated API request
-   */
-  async makeAuthenticatedRequest<T>(
-    client: AxiosInstance, 
-    config: any
-  ): Promise<AxiosResponse<T>> {
-    const token = await this.getValidToken()
-    if (!token) {
-      throw new Error('Authentication required')
-    }
-
-    client.defaults.headers.common['Authorization'] = `Bearer ${token.access_token}`
-    return client.request(config)
   }
 
   /**
@@ -250,8 +221,9 @@ export class QwenOAuthManager {
    * Check if user is authenticated
    */
   isAuthenticated(): boolean {
-    const token = this.getValidToken()
-    return token !== null
+    const token = this.getStoredToken()
+    if (!token) return false
+    return !this.isTokenExpired(token)
   }
 
   /**
@@ -269,7 +241,7 @@ export class QwenOAuthManager {
   /**
    * Store user info
    */
-  private storeUserInfo(user: QwenUser): void {
+  storeUserInfo(user: QwenUser): void {
     localStorage.setItem(this.userStorageKey, JSON.stringify(user))
   }
 
@@ -297,7 +269,7 @@ export class QwenOAuthManager {
 
     // Store state temporarily
     sessionStorage.setItem(`qwen_oauth_${state}`, JSON.stringify(oauthState))
-    
+
     return oauthState
   }
 
@@ -323,38 +295,34 @@ export class QwenOAuthManager {
   /**
    * Generate code verifier for PKCE
    */
-  private generateCodeVerifier(): string {
+  generateCodeVerifier(): string {
     const array = new Uint8Array(32)
     crypto.getRandomValues(array)
-    return Array.from(array, byte => String.fromCharCode(byte)).join('')
+    return toBase64Url(array)
   }
 
   /**
    * Generate code challenge for PKCE
    */
-  private async generateCodeChallenge(verifier: string): Promise<string> {
+  async generateCodeChallenge(verifier: string): Promise<string> {
     const encoder = new TextEncoder()
     const data = encoder.encode(verifier)
     const digest = await crypto.subtle.digest('SHA-256', data)
-    return Array.from(new Uint8Array(digest))
-      .map(b => String.fromCharCode(b))
-      .join('')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '')
+    return toBase64Url(new Uint8Array(digest))
   }
 
   /**
    * Parse token response
    */
-  private parseTokenResponse(data: any): QwenAuthToken {
+  parseTokenResponse(data: any): QwenAuthToken {
     const token: QwenAuthToken = {
       access_token: data.access_token,
       token_type: data.token_type,
       expires_in: data.expires_in,
       refresh_token: data.refresh_token,
       scope: data.scope,
-      created_at: Date.now()
+      resource_url: data.resource_url,
+      created_at: Math.floor(Date.now() / 1000)
     }
 
     return token
@@ -363,7 +331,7 @@ export class QwenOAuthManager {
   /**
    * Store token
    */
-  private storeToken(token: QwenAuthToken): void {
+  storeToken(token: QwenAuthToken): void {
     localStorage.setItem(this.tokenStorageKey, JSON.stringify(token))
   }
 
@@ -377,6 +345,16 @@ export class QwenOAuthManager {
     } catch {
       return null
     }
+  }
+
+  getTokenInfo(): QwenAuthToken | null {
+    return this.getStoredToken()
+  }
+
+  private isTokenExpired(token: QwenAuthToken): boolean {
+    const createdAt = token.created_at > 1e12 ? Math.floor(token.created_at / 1000) : token.created_at
+    const expiresAt = (createdAt + token.expires_in) * 1000 - 300000
+    return Date.now() >= expiresAt
   }
 
   /**
@@ -393,70 +371,82 @@ export function useQwenOAuth(config?: QwenConfig) {
   const [isAuthenticated, setIsAuthenticated] = createSignal(false)
   const [user, setUser] = createSignal<QwenUser | null>(null)
   const [isLoading, setIsLoading] = createSignal(false)
+  const [tokenInfo, setTokenInfo] = createSignal<QwenAuthToken | null>(null)
 
   // Check authentication status on mount
   onMount(() => {
     const manager = authManager()
-    if (manager.isAuthenticated()) {
+    manager.getValidToken().then((token) => {
+      if (!token) return
       setIsAuthenticated(true)
+      setTokenInfo(manager.getTokenInfo())
       const userInfo = manager.getUserInfo()
       if (userInfo) {
         setUser(userInfo)
       }
-    }
+    }).catch(() => {
+      setIsAuthenticated(false)
+    })
   })
 
   const signIn = async () => {
     setIsLoading(true)
     try {
       const manager = authManager()
-      const { url, state } = await manager.generateAuthUrl()
-      
-      // Open popup window for OAuth
+      const codeVerifier = manager.generateCodeVerifier()
+      const codeChallenge = await manager.generateCodeChallenge(codeVerifier)
+      const deviceAuth = await manager.requestDeviceAuthorization(codeChallenge)
+
       const popup = window.open(
-        url,
+        deviceAuth.verification_uri_complete,
         'qwen-oauth',
         'width=500,height=600,scrollbars=yes,resizable=yes'
       )
 
       if (!popup) {
-        throw new Error('Failed to open OAuth popup')
+        window.alert(
+          `Open this URL to authenticate: ${deviceAuth.verification_uri_complete}\n\nUser code: ${deviceAuth.user_code}`,
+        )
       }
 
-      // Listen for popup close
-      const checkClosed = setInterval(() => {
-        if (popup.closed) {
-          clearInterval(checkClosed)
-          setIsLoading(false)
-        }
-      }, 1000)
+      const expiresAt = Date.now() + deviceAuth.expires_in * 1000
+      let pollInterval = 2000
 
-      // Listen for message from popup
-      const messageListener = async (event: MessageEvent) => {
-        if (event.origin !== window.location.origin) return
-        
-        if (event.data.type === 'QWEN_OAUTH_SUCCESS') {
-          const { code, state } = event.data
-          await manager.exchangeCodeForToken(code, state)
+      while (Date.now() < expiresAt) {
+        const tokenData = await manager.pollDeviceToken(deviceAuth.device_code, codeVerifier)
+
+        if (tokenData?.access_token) {
+          const token = manager.parseTokenResponse(tokenData)
+          manager.storeToken(token)
+          setTokenInfo(manager.getTokenInfo())
           const userInfo = await manager.fetchUserInfo()
-          setUser(userInfo)
+          if (userInfo) {
+            manager.storeUserInfo(userInfo)
+            setUser(userInfo)
+          } else {
+            setUser(null)
+          }
           setIsAuthenticated(true)
           setIsLoading(false)
-          popup.close()
-        } else if (event.data.type === 'QWEN_OAUTH_ERROR') {
-          setIsLoading(false)
-          popup.close()
+          popup?.close()
+          return
         }
+
+        if (tokenData?.error === 'authorization_pending') {
+          await new Promise((resolve) => setTimeout(resolve, pollInterval))
+          continue
+        }
+
+        if (tokenData?.error === 'slow_down') {
+          pollInterval = Math.min(Math.ceil(pollInterval * 1.5), 10000)
+          await new Promise((resolve) => setTimeout(resolve, pollInterval))
+          continue
+        }
+
+        throw new Error(tokenData?.error_description || tokenData?.error || 'OAuth failed')
       }
 
-      window.addEventListener('message', messageListener)
-      
-      // Cleanup
-      setTimeout(() => {
-        clearInterval(checkClosed)
-        window.removeEventListener('message', messageListener)
-        setIsLoading(false)
-      }, 300000) // 5 minute timeout
+      throw new Error('OAuth timed out')
 
     } catch (error) {
       setIsLoading(false)
@@ -469,18 +459,15 @@ export function useQwenOAuth(config?: QwenConfig) {
     manager.signOut()
     setIsAuthenticated(false)
     setUser(null)
-  }
-
-  const createApiClient = () => {
-    return authManager().createApiClient()
+    setTokenInfo(null)
   }
 
   return {
     isAuthenticated: () => isAuthenticated(),
     user: () => user(),
     isLoading: () => isLoading(),
+    tokenInfo: () => tokenInfo(),
     signIn,
-    signOut,
-    createApiClient
+    signOut
   }
 }

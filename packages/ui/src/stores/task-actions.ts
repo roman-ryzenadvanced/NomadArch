@@ -1,7 +1,8 @@
-import { withSession } from "./session-state"
+import { sessions, withSession } from "./session-state"
 import { Task, TaskStatus } from "../types/session"
 import { nanoid } from "nanoid"
-import { forkSession } from "./session-api"
+import { createSession } from "./session-api"
+import { showToastNotification } from "../lib/notifications"
 
 export function setActiveTask(instanceId: string, sessionId: string, taskId: string | undefined): void {
   withSession(instanceId, sessionId, (session) => {
@@ -18,13 +19,32 @@ export async function addTask(
   console.log("[task-actions] addTask started", { instanceId, sessionId, title, taskId: id });
   
   let taskSessionId: string | undefined
+  const parentSession = sessions().get(instanceId)?.get(sessionId)
+  const parentAgent = parentSession?.agent || ""
+  const parentModel = parentSession?.model
   try {
-    console.log("[task-actions] forking session...");
-    const forked = await forkSession(instanceId, sessionId)
-    taskSessionId = forked.id
-    console.log("[task-actions] fork successful", { taskSessionId });
+    console.log("[task-actions] creating new task session...");
+    const created = await createSession(instanceId, parentAgent || undefined, { skipAutoCleanup: true })
+    taskSessionId = created.id
+    withSession(instanceId, taskSessionId, (taskSession) => {
+      taskSession.parentId = sessionId
+      if (parentAgent) {
+        taskSession.agent = parentAgent
+      }
+      if (parentModel?.providerId && parentModel?.modelId) {
+        taskSession.model = { ...parentModel }
+      }
+    })
+    console.log("[task-actions] task session created", { taskSessionId });
   } catch (error) {
-    console.error("[task-actions] Failed to fork session for task", error)
+    console.error("[task-actions] Failed to create session for task", error)
+    showToastNotification({
+      title: "Task session unavailable",
+      message: "Continuing in the current session.",
+      variant: "warning",
+      duration: 5000,
+    })
+    taskSessionId = undefined
   }
 
   const newTask: Task = {
@@ -34,6 +54,7 @@ export async function addTask(
     timestamp: Date.now(),
     messageIds: [],
     taskSessionId,
+    archived: false,
   }
 
   withSession(instanceId, sessionId, (session) => {
@@ -156,6 +177,18 @@ export function removeTask(instanceId: string, sessionId: string, taskId: string
   withSession(instanceId, sessionId, (session) => {
     if (!session.tasks) return
     session.tasks = session.tasks.filter((t) => t.id !== taskId)
+    if (session.activeTaskId === taskId) {
+      session.activeTaskId = undefined
+    }
+  })
+}
+
+export function archiveTask(instanceId: string, sessionId: string, taskId: string): void {
+  withSession(instanceId, sessionId, (session) => {
+    if (!session.tasks) return
+    session.tasks = session.tasks.map((task) =>
+      task.id === taskId ? { ...task, archived: true } : task,
+    )
     if (session.activeTaskId === taskId) {
       session.activeTaskId = undefined
     }

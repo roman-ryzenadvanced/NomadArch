@@ -1,6 +1,6 @@
 /* Prompt input & attachment styles */
 .prompt-input-container {
-  @apply flex flex-col relative mx-auto w-full max-w-4xl;
+  @apply flex flex-col relative mx-auto w-full max-w-4xl flex-shrink-0;
   padding: 1rem 1.5rem 1.5rem;
   background-color: transparent;
 }
@@ -30,6 +30,20 @@
 
 .prompt-input-actions {
   @apply absolute right-2 bottom-2 flex items-center space-x-1.5 z-20;
+}
+
+.thinking-indicator {
+  @apply flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold uppercase tracking-wide;
+  border: 1px solid rgba(129, 140, 248, 0.4);
+  background-color: rgba(99, 102, 241, 0.12);
+  color: #a5b4fc;
+}
+
+.thinking-spinner {
+  @apply w-3 h-3 border-2 border-t-transparent rounded-full;
+  border-color: rgba(129, 140, 248, 0.4);
+  border-top-color: #a5b4fc;
+  animation: spin 0.9s linear infinite;
 }
 
 .send-button, .stop-button {

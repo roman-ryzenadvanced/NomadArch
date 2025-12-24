@@ -24,6 +24,8 @@ import {
   setIsSelectingFolder,
   showFolderSelection,
   setShowFolderSelection,
+  showFolderSelectionOnStart,
+  setShowFolderSelectionOnStart,
 } from "./stores/ui"
 import { useConfig } from "./stores/preferences"
 import {
@@ -73,6 +75,8 @@ const App: Component = () => {
   const [isAdvancedSettingsOpen, setIsAdvancedSettingsOpen] = createSignal(false)
   const [remoteAccessOpen, setRemoteAccessOpen] = createSignal(false)
   const [instanceTabBarHeight, setInstanceTabBarHeight] = createSignal(0)
+
+  const shouldShowFolderSelection = () => !hasInstances() || showFolderSelectionOnStart()
 
   const updateInstanceTabBarHeight = () => {
     if (typeof document === "undefined") return
@@ -156,6 +160,7 @@ const App: Component = () => {
       clearLaunchError()
       const instanceId = await createInstance(folderPath, selectedBinary)
       setShowFolderSelection(false)
+      setShowFolderSelectionOnStart(false)
       setIsAdvancedSettingsOpen(false)
 
       log.info("Created instance", {
@@ -375,7 +380,7 @@ const App: Component = () => {
       </Dialog>
       <div class="h-screen w-screen flex flex-col">
         <Show
-          when={!hasInstances()}
+          when={shouldShowFolderSelection()}
           fallback={
             <>
               <InstanceTabs
@@ -432,6 +437,7 @@ const App: Component = () => {
               <button
                 onClick={() => {
                   setShowFolderSelection(false)
+                  setShowFolderSelectionOnStart(false)
                   setIsAdvancedSettingsOpen(false)
                   clearLaunchError()
                 }}

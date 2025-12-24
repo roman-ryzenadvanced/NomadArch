@@ -1,6 +1,7 @@
 import { FastifyInstance } from "fastify"
 import os from "os"
-import { NetworkAddress, ServerMeta } from "../../api-types"
+import { NetworkAddress, ServerMeta, PortAvailabilityResponse } from "../../api-types"
+import { getAvailablePort } from "../../utils/port"
 
 interface RouteDeps {
   serverMeta: ServerMeta
@@ -8,6 +9,11 @@ interface RouteDeps {
 
 export function registerMetaRoutes(app: FastifyInstance, deps: RouteDeps) {
   app.get("/api/meta", async () => buildMetaResponse(deps.serverMeta))
+  app.get("/api/ports/available", async () => {
+    const port = await getAvailablePort(3000)
+    const response: PortAvailabilityResponse = { port }
+    return response
+  })
 }
 
 function buildMetaResponse(meta: ServerMeta): ServerMeta {

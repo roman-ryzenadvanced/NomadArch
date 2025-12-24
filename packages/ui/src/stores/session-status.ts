@@ -2,7 +2,7 @@ import type { Session, SessionStatus } from "../types/session"
 import type { MessageInfo } from "../types/message"
 import type { MessageRecord } from "./message-v2/types"
 import { sessions } from "./sessions"
-import { isSessionCompactionActive } from "./session-compaction"
+import { getSessionCompactionState } from "./session-compaction"
 import { messageStoreBus } from "./message-v2/bus"
 
 function getSession(instanceId: string, sessionId: string): Session | null {
@@ -120,7 +120,7 @@ export function getSessionStatus(instanceId: string, sessionId: string): Session
 
   const store = messageStoreBus.getOrCreate(instanceId)
 
-  if (isSessionCompactionActive(instanceId, sessionId) || isSessionCompacting(session)) {
+  if (getSessionCompactionState(instanceId, sessionId) || isSessionCompacting(session)) {
     return "compacting"
   }
 

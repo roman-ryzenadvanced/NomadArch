@@ -48,7 +48,22 @@
 }
 
 .icon-danger-hover:hover {
-  color: var(--status-error);
+  color: #ef4444;
+}
+
+/* Tooltip styles */
+.tooltip-content {
+  background-color: var(--surface-base);
+  border: 1px solid var(--border-base);
+  color: var(--text-primary);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  max-width: 200px;
+  z-index: 1000;
+}
+
+.tooltip-content .font-bold {
+  color: var(--accent-primary);
 }
 
 .icon-accent-hover:hover {

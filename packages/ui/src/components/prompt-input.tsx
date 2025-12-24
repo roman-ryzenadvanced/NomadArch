@@ -1169,6 +1169,12 @@ export default function PromptInput(props: PromptInputProps) {
       </div>
 
         <div class="prompt-input-actions">
+          <Show when={props.isSessionBusy}>
+            <div class="thinking-indicator" aria-live="polite">
+              <span class="thinking-spinner" aria-hidden="true" />
+              <span>Thinking…</span>
+            </div>
+          </Show>
           <button
             type="button"
             class="stop-button"

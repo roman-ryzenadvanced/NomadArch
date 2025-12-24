@@ -11,8 +11,8 @@ import { z } from "zod"
 // Configuration schema for OpenCode Zen
 export const OpenCodeZenConfigSchema = z.object({
     enabled: z.boolean().default(true), // Free models enabled by default
-    endpoint: z.string().default("https://api.opencode.ai/v1"),
-    apiKey: z.string().default("public") // "public" key for free models
+    endpoint: z.string().default("https://opencode.ai/zen/v1"),
+    apiKey: z.string().optional()
 })
 
 export type OpenCodeZenConfig = z.infer<typeof OpenCodeZenConfigSchema>
@@ -104,10 +104,10 @@ export const FREE_ZEN_MODELS: ZenModel[] = [
         attachment: false,
         temperature: true,
         cost: { input: 0, output: 0 },
-        limit: { context: 128000, output: 16384 }
+        limit: { context: 200000, output: 128000 }
     },
     {
-        id: "grok-code-fast-1",
+        id: "grok-code",
         name: "Grok Code Fast 1",
         family: "grok",
         reasoning: true,
@@ -115,18 +115,29 @@ export const FREE_ZEN_MODELS: ZenModel[] = [
         attachment: false,
         temperature: true,
         cost: { input: 0, output: 0 },
-        limit: { context: 256000, output: 10000 }
+        limit: { context: 256000, output: 256000 }
     },
     {
-        id: "minimax-m2.1",
-        name: "MiniMax M2.1",
-        family: "minimax",
+        id: "glm-4.7-free",
+        name: "GLM-4.7",
+        family: "glm-free",
         reasoning: true,
         tool_call: true,
         attachment: false,
         temperature: true,
         cost: { input: 0, output: 0 },
-        limit: { context: 205000, output: 131072 }
+        limit: { context: 204800, output: 131072 }
+    },
+    {
+        id: "alpha-doubao-seed-code",
+        name: "Doubao Seed Code (alpha)",
+        family: "doubao",
+        reasoning: true,
+        tool_call: true,
+        attachment: false,
+        temperature: true,
+        cost: { input: 0, output: 0 },
+        limit: { context: 256000, output: 32000 }
     }
 ]
 
@@ -217,13 +228,19 @@ export class OpenCodeZenClient {
      * Chat completion (streaming)
      */
     async *chatStream(request: ChatRequest): AsyncGenerator<ChatChunk> {
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            "User-Agent": "NomadArch/1.0",
+            "HTTP-Referer": "https://opencode.ai/",
+            "X-Title": "NomadArch"
+        }
+        if (this.config.apiKey) {
+            headers["Authorization"] = `Bearer ${this.config.apiKey}`
+        }
+
         const response = await fetch(`${this.baseUrl}/chat/completions`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${this.config.apiKey}`,
-                "User-Agent": "NomadArch/1.0"
-            },
+            headers,
             body: JSON.stringify({
                 ...request,
                 stream: true
@@ -281,13 +298,19 @@ export class OpenCodeZenClient {
      * Chat completion (non-streaming)
      */
     async chat(request: ChatRequest): Promise<ChatChunk> {
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            "User-Agent": "NomadArch/1.0",
+            "HTTP-Referer": "https://opencode.ai/",
+            "X-Title": "NomadArch"
+        }
+        if (this.config.apiKey) {
+            headers["Authorization"] = `Bearer ${this.config.apiKey}`
+        }
+
         const response = await fetch(`${this.baseUrl}/chat/completions`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${this.config.apiKey}`,
-                "User-Agent": "NomadArch/1.0"
-            },
+            headers,
             body: JSON.stringify({
                 ...request,
                 stream: false
@@ -306,7 +329,6 @@ export class OpenCodeZenClient {
 export function getDefaultZenConfig(): OpenCodeZenConfig {
     return {
         enabled: true,
-        endpoint: "https://api.opencode.ai/v1",
-        apiKey: "public"
+        endpoint: "https://opencode.ai/zen/v1"
     }
 }
