@@ -1,10 +1,7 @@
-import { Index, type Accessor, createEffect } from "solid-js"
+import { Index, type Accessor } from "solid-js"
 import VirtualItem from "./virtual-item"
 import MessageBlock from "./message-block"
 import type { InstanceMessageStore } from "../stores/message-v2/instance-store"
-import { getLogger } from "../lib/logger"
-
-const log = getLogger("multix-chat")
 
 export function getMessageAnchorId(messageId: string) {
   return `message-anchor-${messageId}`
@@ -31,14 +28,6 @@ interface MessageBlockListProps {
 }
 
 export default function MessageBlockList(props: MessageBlockListProps) {
-  createEffect(() => {
-    const ids = props.messageIds();
-    log.info("[MessageBlockList] messageIds changed", { 
-      count: ids.length,
-      ids: ids.slice(-3) // Log last 3 for context
-    });
-  });
-
   return (
     <>
       <Index each={props.messageIds()}>
