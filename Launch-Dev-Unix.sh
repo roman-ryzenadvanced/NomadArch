@@ -66,14 +66,46 @@ SERVER_PORT=$DEFAULT_SERVER_PORT
 UI_PORT=$DEFAULT_UI_PORT
 
 for port in {3001..3050}; do
-    if ! lsof -i :$port -sTCP:LISTEN -t > /dev/null 2>&1; then
+    # Try lsof first, then ss, then netstat
+    if command -v lsof &> /dev/null; then
+        if ! lsof -i :$port -sTCP:LISTEN -t > /dev/null 2>&1; then
+            SERVER_PORT=$port
+            break
+        fi
+    elif command -v ss &> /dev/null; then
+        if ! ss -tuln | grep -q ":$port "; then
+            SERVER_PORT=$port
+            break
+        fi
+    elif command -v netstat &> /dev/null; then
+        if ! netstat -tuln | grep -q ":$port "; then
+            SERVER_PORT=$port
+            break
+        fi
+    else
         SERVER_PORT=$port
         break
     fi
 done
 
 for port in {3000..3050}; do
-    if ! lsof -i :$port -sTCP:LISTEN -t > /dev/null 2>&1; then
+    # Try lsof first, then ss, then netstat
+    if command -v lsof &> /dev/null; then
+        if ! lsof -i :$port -sTCP:LISTEN -t > /dev/null 2>&1; then
+            UI_PORT=$port
+            break
+        fi
+    elif command -v ss &> /dev/null; then
+        if ! ss -tuln | grep -q ":$port "; then
+            UI_PORT=$port
+            break
+        fi
+    elif command -v netstat &> /dev/null; then
+        if ! netstat -tuln | grep -q ":$port "; then
+            UI_PORT=$port
+            break
+        fi
+    else
         UI_PORT=$port
         break
     fi

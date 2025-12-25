@@ -227,8 +227,29 @@
     height: 14px;
   }
 
-  .code-block-copy .copy-text {
+  .code-block-copy .copy-text,
+  .code-block-preview .preview-text {
     font-family: var(--font-family-mono);
+  }
+
+  .code-block-preview {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    background-color: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+    border-radius: 4px;
+    cursor: pointer;
+    color: #10b981;
+    transition: all 150ms ease;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .code-block-preview:hover {
+    background-color: rgba(16, 185, 129, 0.2);
+    border-color: rgba(16, 185, 129, 0.4);
   }
 
   .markdown-code-block pre {

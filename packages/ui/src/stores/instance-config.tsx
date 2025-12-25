@@ -29,9 +29,14 @@ function cloneInstanceData(data?: InstanceData | null): InstanceData {
   }
 }
 
+// Track instance IDs that we are currently saving - ignore SSE echoes
+const pendingSaveIds = new Set<string>()
+
 function attachSubscription(instanceId: string) {
   if (instanceSubscriptions.has(instanceId)) return
   const unsubscribe = storage.onInstanceDataChanged(instanceId, (data) => {
+    // Skip SSE echo from our own save
+    if (pendingSaveIds.has(instanceId)) return
     setInstanceData(instanceId, data)
   })
   instanceSubscriptions.set(instanceId, unsubscribe)
@@ -83,12 +88,15 @@ async function updateInstanceConfig(instanceId: string, mutator: (draft: Instanc
   const current = instanceDataMap().get(instanceId) ?? DEFAULT_INSTANCE_DATA
   const draft = cloneInstanceData(current)
   mutator(draft)
+  setInstanceData(instanceId, draft)
+  pendingSaveIds.add(instanceId)
   try {
     await storage.saveInstanceData(instanceId, draft)
   } catch (error) {
     log.warn("Failed to persist instance data", error)
+  } finally {
+    setTimeout(() => pendingSaveIds.delete(instanceId), 1000)
   }
-  setInstanceData(instanceId, draft)
 }
 
 function getInstanceConfig(instanceId: string): InstanceData {

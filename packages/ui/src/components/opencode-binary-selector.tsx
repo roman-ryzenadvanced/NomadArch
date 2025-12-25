@@ -1,5 +1,5 @@
 import { Component, For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { FolderOpen, Trash2, Check, AlertCircle, Loader2, Plus } from "lucide-solid"
+import { FolderOpen, Trash2, Check, AlertCircle, Loader2, Plus, Sparkles } from "lucide-solid"
 import { useConfig } from "../stores/preferences"
 import { serverApi } from "../lib/api-client"
 import FileSystemBrowserDialog from "./filesystem-browser-dialog"
@@ -7,12 +7,15 @@ import { openNativeFileDialog, supportsNativeDialogs } from "../lib/native/nativ
 import { getLogger } from "../lib/logger"
 const log = getLogger("actions")
 
+// Special constant for Native mode (no OpenCode binary)
+const NATIVE_MODE_PATH = "__nomadarch_native__"
 
 interface BinaryOption {
   path: string
   version?: string
   lastUsed?: number
   isDefault?: boolean
+  isNative?: boolean
 }
 
 interface OpenCodeBinarySelectorProps {
@@ -37,16 +40,23 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
   const [validatingPaths, setValidatingPaths] = createSignal<Set<string>>(new Set<string>())
   const [isBinaryBrowserOpen, setIsBinaryBrowserOpen] = createSignal(false)
   const nativeDialogsAvailable = supportsNativeDialogs()
- 
+
   const binaries = () => opencodeBinaries()
 
   const lastUsedBinary = () => preferences().lastUsedBinary
 
   const customBinaries = createMemo(() => binaries().filter((binary) => binary.path !== "opencode"))
 
-  const binaryOptions = createMemo<BinaryOption[]>(() => [{ path: "opencode", isDefault: true }, ...customBinaries()])
+  // Include NomadArch Native as the first option
+  const binaryOptions = createMemo<BinaryOption[]>(() => [
+    { path: NATIVE_MODE_PATH, isNative: true },
+    { path: "opencode", isDefault: true },
+    ...customBinaries()
+  ])
 
   const currentSelectionPath = () => props.selectedBinary || "opencode"
+
+  const isNativeMode = () => currentSelectionPath() === NATIVE_MODE_PATH
 
   createEffect(() => {
     if (!props.selectedBinary && lastUsedBinary()) {
@@ -97,6 +107,11 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
   })
 
   async function validateBinary(path: string): Promise<{ valid: boolean; version?: string; error?: string }> {
+    // Native mode is always valid
+    if (path === NATIVE_MODE_PATH) {
+      return { valid: true, version: "Native" }
+    }
+
     if (versionInfo().has(path)) {
       const cachedVersion = versionInfo().get(path)
       return cachedVersion ? { valid: true, version: cachedVersion } : { valid: true }
@@ -149,7 +164,7 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
     }
     setIsBinaryBrowserOpen(true)
   }
- 
+
   async function handleValidateAndAdd(path: string) {
     const validation = await validateBinary(path)
 
@@ -163,13 +178,13 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
       setValidationError(validation.error || "Invalid OpenCode binary")
     }
   }
- 
+
   function handleBinaryBrowserSelect(path: string) {
     setIsBinaryBrowserOpen(false)
     setCustomPath(path)
     void handleValidateAndAdd(path)
   }
- 
+
   async function handleCustomPathSubmit() {
 
     const path = customPath().trim()
@@ -209,6 +224,7 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
   }
 
   function getDisplayName(path: string): string {
+    if (path === NATIVE_MODE_PATH) return "🚀 NomadArch Native"
     if (path === "opencode") return "opencode (system PATH)"
     const parts = path.split(/[/\\]/)
     return parts[parts.length - 1] ?? path
@@ -277,18 +293,95 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
               </div>
             </div>
           </Show>
+
+          {/* Mode Comparison Info */}
+          <div class="rounded-lg border border-white/10 overflow-hidden">
+            <details class="group">
+              <summary class="flex items-center justify-between px-3 py-2 cursor-pointer bg-white/5 hover:bg-white/10 transition-colors">
+                <span class="text-xs font-medium text-muted">📊 Compare: Native vs SDK Mode</span>
+                <svg class="w-4 h-4 text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                </svg>
+              </summary>
+              <div class="p-3 space-y-3 text-xs bg-black/20">
+                {/* Native Mode */}
+                <div class="space-y-1.5">
+                  <div class="flex items-center gap-2 text-emerald-400 font-medium">
+                    <Sparkles class="w-3.5 h-3.5" />
+                    <span>NomadArch Native (Recommended)</span>
+                  </div>
+                  <div class="pl-5 space-y-1 text-muted">
+                    <div class="flex items-center gap-2">
+                      <span class="text-emerald-400">✓</span>
+                      <span>No external binary required</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-emerald-400">✓</span>
+                      <span>Free Zen models (GPT-5 Nano, Grok Code, GLM-4.7)</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-emerald-400">✓</span>
+                      <span>Faster startup, simpler setup</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-emerald-400">✓</span>
+                      <span>Full MCP tool support</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-amber-400">○</span>
+                      <span>No LSP integration (coming soon)</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SDK Mode */}
+                <div class="space-y-1.5 pt-2 border-t border-white/10">
+                  <div class="flex items-center gap-2 text-blue-400 font-medium">
+                    <Check class="w-3.5 h-3.5" />
+                    <span>OpenCode SDK Mode</span>
+                  </div>
+                  <div class="pl-5 space-y-1 text-muted">
+                    <div class="flex items-center gap-2">
+                      <span class="text-blue-400">✓</span>
+                      <span>Full LSP integration</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-blue-400">✓</span>
+                      <span>All OpenCode features</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-blue-400">✓</span>
+                      <span>More provider options</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-amber-400">○</span>
+                      <span>Requires binary download</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-amber-400">○</span>
+                      <span>Platform-specific binaries</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
         </div>
 
         <div class="panel-list panel-list--fill max-h-80 overflow-y-auto">
           <For each={binaryOptions()}>
             {(binary) => {
               const isDefault = binary.isDefault
+              const isNative = binary.isNative
               const versionLabel = () => versionInfo().get(binary.path) ?? binary.version
 
               return (
                 <div
                   class="panel-list-item flex items-center"
-                  classList={{ "panel-list-item-highlight": currentSelectionPath() === binary.path }}
+                  classList={{
+                    "panel-list-item-highlight": currentSelectionPath() === binary.path,
+                    "bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 border-l-2 border-emerald-500": isNative && currentSelectionPath() === binary.path,
+                  }}
                 >
                   <button
                     type="button"
@@ -298,31 +391,48 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
                   >
                     <div class="flex flex-col flex-1 min-w-0 gap-1.5">
                       <div class="flex items-center gap-2">
-                        <Check
-                          class={`w-4 h-4 transition-opacity ${currentSelectionPath() === binary.path ? "opacity-100" : "opacity-0"}`}
-                        />
-                        <span class="text-sm font-medium truncate text-primary">{getDisplayName(binary.path)}</span>
+                        <Show when={isNative}>
+                          <Sparkles
+                            class={`w-4 h-4 transition-opacity ${currentSelectionPath() === binary.path ? "text-emerald-400" : "text-muted"}`}
+                          />
+                        </Show>
+                        <Show when={!isNative}>
+                          <Check
+                            class={`w-4 h-4 transition-opacity ${currentSelectionPath() === binary.path ? "opacity-100" : "opacity-0"}`}
+                          />
+                        </Show>
+                        <span class={`text-sm font-medium truncate ${isNative ? "text-emerald-400" : "text-primary"}`}>
+                          {getDisplayName(binary.path)}
+                        </span>
+                        <Show when={isNative}>
+                          <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-medium">
+                            RECOMMENDED
+                          </span>
+                        </Show>
                       </div>
-                      <Show when={!isDefault}>
+                      <Show when={!isDefault && !isNative}>
                         <div class="text-xs font-mono truncate pl-6 text-muted">{binary.path}</div>
                       </Show>
                       <div class="flex items-center gap-2 text-xs text-muted pl-6 flex-wrap">
-                        <Show when={versionLabel()}>
+                        <Show when={versionLabel() && !isNative}>
                           <span class="selector-badge-version">v{versionLabel()}</span>
                         </Show>
                         <Show when={isPathValidating(binary.path)}>
                           <span class="selector-badge-time">Checking…</span>
                         </Show>
-                        <Show when={!isDefault && binary.lastUsed}>
+                        <Show when={!isDefault && !isNative && binary.lastUsed}>
                           <span class="selector-badge-time">{formatRelativeTime(binary.lastUsed)}</span>
                         </Show>
                         <Show when={isDefault}>
                           <span class="selector-badge-time">Use binary from system PATH</span>
                         </Show>
+                        <Show when={isNative}>
+                          <span class="text-emerald-400/70">No OpenCode binary needed • Free Zen models included</span>
+                        </Show>
                       </div>
                     </div>
                   </button>
-                  <Show when={!isDefault}>
+                  <Show when={!isDefault && !isNative}>
                     <button
                       type="button"
                       class="p-2 text-muted hover:text-primary"
@@ -351,6 +461,8 @@ const OpenCodeBinarySelector: Component<OpenCodeBinarySelectorProps> = (props) =
     </>
   )
 }
- 
-export default OpenCodeBinarySelector
 
+// Export the native mode constant for use elsewhere
+export const NOMADARCH_NATIVE_MODE = NATIVE_MODE_PATH
+
+export default OpenCodeBinarySelector

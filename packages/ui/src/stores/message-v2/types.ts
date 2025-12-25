@@ -1,7 +1,7 @@
 import type { ClientPart } from "../../types/message"
 import type { Permission } from "@opencode-ai/sdk"
 
-export type MessageStatus = "sending" | "sent" | "streaming" | "complete" | "error"
+export type MessageStatus = "sending" | "sent" | "streaming" | "complete" | "error" | "interrupted"
 export type MessageRole = "user" | "assistant"
 
 export interface NormalizedPartRecord {
@@ -108,6 +108,7 @@ export interface InstanceMessageState {
   usage: Record<string, SessionUsageState>
   scrollState: Record<string, ScrollSnapshot>
   latestTodos: Record<string, LatestTodoSnapshot | undefined>
+  streamingUpdateCount: number
 }
 
 export interface SessionUpsertInput {

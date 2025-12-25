@@ -70,27 +70,27 @@ export default function ModelSelector(props: ModelSelectorProps) {
     window.addEventListener("opencode-zen-offline-models", handleCustom as EventListener)
     window.addEventListener("storage", handleStorage)
 
-    // Poll Context-Engine status
-    const pollContextEngine = async () => {
-      try {
-        const response = await fetch("/api/context-engine/status")
-        if (response.ok) {
-          const data = await response.json() as { status: ContextEngineStatus }
-          setContextEngineStatus(data.status ?? "stopped")
-        } else {
-          setContextEngineStatus("stopped")
-        }
-      } catch {
-        setContextEngineStatus("stopped")
-      }
-    }
-    pollContextEngine()
-    const pollInterval = setInterval(pollContextEngine, 5000)
+    // DISABLED: Context-Engine polling was causing performance issues
+    // const pollContextEngine = async () => {
+    //   try {
+    //     const response = await fetch("/api/context-engine/status")
+    //     if (response.ok) {
+    //       const data = await response.json() as { status: ContextEngineStatus }
+    //       setContextEngineStatus(data.status ?? "stopped")
+    //     } else {
+    //       setContextEngineStatus("stopped")
+    //     }
+    //   } catch {
+    //     setContextEngineStatus("stopped")
+    //   }
+    // }
+    // pollContextEngine()
+    // const pollInterval = setInterval(pollContextEngine, 5000)
 
     onCleanup(() => {
       window.removeEventListener("opencode-zen-offline-models", handleCustom as EventListener)
       window.removeEventListener("storage", handleStorage)
-      clearInterval(pollInterval)
+      // clearInterval(pollInterval)
     })
   })
 
@@ -208,10 +208,10 @@ export default function ModelSelector(props: ModelSelectorProps) {
                   >
                     <span
                       class={`w-2 h-2 rounded-full ${contextEngineStatus() === "ready"
-                          ? "bg-emerald-500"
-                          : contextEngineStatus() === "indexing"
-                            ? "bg-blue-500 animate-pulse"
-                            : "bg-red-500"
+                        ? "bg-emerald-500"
+                        : contextEngineStatus() === "indexing"
+                          ? "bg-blue-500 animate-pulse"
+                          : "bg-red-500"
                         }`}
                     />
                     <Database class="w-3 h-3 text-zinc-400" />

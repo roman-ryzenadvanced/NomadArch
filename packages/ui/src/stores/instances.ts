@@ -170,13 +170,52 @@ function handleWorkspaceEvent(event: WorkspaceEventPayload) {
   }
 }
 
+const logBuffer = new Map<string, LogEntry[]>()
+let logFlushPending = false
+
+function flushLogs() {
+  if (logBuffer.size === 0) {
+    logFlushPending = false
+    return
+  }
+
+  batch(() => {
+    setInstanceLogs((prev) => {
+      const next = new Map(prev)
+      for (const [id, newEntries] of logBuffer) {
+        const existing = next.get(id) ?? []
+        // Keep only last MAX_LOG_ENTRIES
+        const combined = [...existing, ...newEntries]
+        const updated = combined.slice(-MAX_LOG_ENTRIES)
+        next.set(id, updated)
+      }
+      return next
+    })
+  })
+  logBuffer.clear()
+  logFlushPending = false
+}
+
 function handleWorkspaceLog(entry: WorkspaceLogEntry) {
   const logEntry: LogEntry = {
     timestamp: new Date(entry.timestamp).getTime(),
     level: (entry.level as LogEntry["level"]) ?? "info",
     message: entry.message,
   }
-  addLog(entry.workspaceId, logEntry)
+
+  // Only buffer if streaming is enabled for this instance, to save memory
+  if (!isInstanceLogStreaming(entry.workspaceId)) {
+    return
+  }
+
+  const currentBuffer = logBuffer.get(entry.workspaceId) ?? []
+  currentBuffer.push(logEntry)
+  logBuffer.set(entry.workspaceId, currentBuffer)
+
+  if (!logFlushPending) {
+    logFlushPending = true
+    setTimeout(flushLogs, 100) // Throttle updates to every 100ms
+  }
 }
 
 function ensureLogContainer(id: string) {

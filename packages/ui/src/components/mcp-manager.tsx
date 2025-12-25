@@ -3,7 +3,6 @@ import { ChevronDown, ExternalLink, Plus, RefreshCw, Search, Settings } from "lu
 import { Component, For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { serverApi } from "../lib/api-client"
 import { getLogger } from "../lib/logger"
-import InstanceServiceStatus from "./instance-service-status"
 import { useOptionalInstanceMetadataContext } from "../lib/contexts/instance-metadata-context"
 
 type McpServerConfig = {
@@ -110,6 +109,9 @@ const McpManager: Component<McpManagerProps> = (props) => {
   const [serverName, setServerName] = createSignal("")
   const [serverJson, setServerJson] = createSignal("")
   const [saving, setSaving] = createSignal(false)
+  const [connectionStatus, setConnectionStatus] = createSignal<Record<string, { connected: boolean }>>({})
+  const [toolCount, setToolCount] = createSignal(0)
+  const [connecting, setConnecting] = createSignal(false)
 
   const metadataContext = useOptionalInstanceMetadataContext()
   const metadata = createMemo(() => metadataContext?.metadata?.() ?? null)
@@ -137,6 +139,38 @@ const McpManager: Component<McpManagerProps> = (props) => {
       setError("Failed to load MCP configuration.")
     } finally {
       setIsLoading(false)
+    }
+    // Fetch connection status separately (non-blocking)
+    loadConnectionStatus().catch(() => { })
+  }
+
+  const loadConnectionStatus = async () => {
+    try {
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 5000)
+      const status = await serverApi.fetchWorkspaceMcpStatus(props.instanceId)
+      clearTimeout(timeoutId)
+      setConnectionStatus(status.servers ?? {})
+      setToolCount(status.toolCount ?? 0)
+    } catch (err) {
+      log.warn("Failed to fetch MCP status", err)
+      // Don't block UI on status failures
+    }
+  }
+
+  const connectAllMcps = async () => {
+    if (connecting()) return
+    setConnecting(true)
+    setError(null)
+    try {
+      const result = await serverApi.connectWorkspaceMcps(props.instanceId)
+      setConnectionStatus(result.servers ?? {})
+      setToolCount(result.toolCount ?? 0)
+    } catch (err) {
+      log.error("Failed to connect MCPs", err)
+      setError("Failed to connect MCP servers.")
+    } finally {
+      setConnecting(false)
     }
   }
 
@@ -204,6 +238,8 @@ const McpManager: Component<McpManagerProps> = (props) => {
       nextConfig.mcpServers = mcpServers
       setConfig(nextConfig)
       await serverApi.updateWorkspaceMcpConfig(props.instanceId, nextConfig)
+      // Auto-connect after installing
+      await loadConnectionStatus()
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to install MCP server."
       setError(message)
@@ -325,43 +361,55 @@ const McpManager: Component<McpManagerProps> = (props) => {
         {(err) => <div class="text-[11px] text-amber-400">{err()}</div>}
       </Show>
 
+      <Show when={toolCount() > 0}>
+        <div class="text-[11px] text-green-400 mb-2">
+          ✓ {toolCount()} MCP tools available
+        </div>
+      </Show>
+
       <Show
         when={!isLoading() && servers().length > 0}
         fallback={<div class="text-[11px] text-zinc-500 italic">{isLoading() ? "Loading MCP servers..." : "No MCP servers configured."}</div>}
       >
         <div class="mcp-server-list">
           <For each={servers()}>
-            {([name, server]) => (
-              <div class="mcp-server-card">
-                <div class="mcp-server-row">
-                  <div class="flex flex-col">
-                    <span class="text-xs font-semibold text-zinc-100">{name}</span>
-                    <span class="text-[11px] text-zinc-500 truncate">
-                      {server.command ? `${server.command} ${(server.args ?? []).join(" ")}` : "Custom config"}
-                    </span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <Show when={mcpStatus()?.[name]?.status}>
-                      <span class="mcp-status-chip">
-                        {mcpStatus()?.[name]?.status}
+            {([name, server]) => {
+              const isConnected = () => connectionStatus()[name]?.connected ?? false
+              return (
+                <div class="mcp-server-card">
+                  <div class="mcp-server-row">
+                    <div class="flex flex-col">
+                      <span class="text-xs font-semibold text-zinc-100">{name}</span>
+                      <span class="text-[11px] text-zinc-500 truncate">
+                        {server.command ? `${server.command} ${(server.args ?? []).join(" ")}` : server.url || "Custom config"}
                       </span>
-                    </Show>
-                    <Show when={mcpStatus()?.[name]?.error}>
-                      <span class="mcp-status-error" title={String(mcpStatus()?.[name]?.error)}>
-                        error
-                      </span>
-                    </Show>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <Show when={isConnected()}>
+                        <span class="mcp-status-chip" style={{ background: "var(--status-ok, #22c55e)", color: "#fff" }}>
+                          connected
+                        </span>
+                      </Show>
+                      <Show when={!isConnected()}>
+                        <span class="mcp-status-chip" style={{ background: "var(--status-warning, #eab308)", color: "#000" }}>
+                          not connected
+                        </span>
+                      </Show>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )
+            }}
           </For>
         </div>
+        <button
+          onClick={connectAllMcps}
+          disabled={connecting()}
+          class="mt-2 px-3 py-1.5 text-xs rounded-md bg-blue-500/20 border border-blue-500/40 text-blue-200 hover:text-white disabled:opacity-60 w-full"
+        >
+          {connecting() ? "Connecting..." : "Connect All MCPs"}
+        </button>
       </Show>
-
-      <div class="mt-3">
-        <InstanceServiceStatus sections={["mcp"]} />
-      </div>
 
       <Dialog open={showManual()} onOpenChange={setShowManual} modal>
         <Dialog.Portal>

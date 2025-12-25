@@ -22,6 +22,7 @@ export default defineConfig({
   },
   server: {
     port: Number(process.env.VITE_PORT ?? 3000),
+    hmr: false, // DISABLED - HMR WebSocket was causing issues
   },
   build: {
     outDir: resolve(__dirname, "dist"),

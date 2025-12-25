@@ -1,9 +1,15 @@
 import { FastifyInstance, FastifyReply } from "fastify"
+import { join } from "path"
+import { existsSync, mkdirSync } from "fs"
 import { Logger } from "../../logger"
+import { CORE_TOOLS, executeTools, type ToolCall, type ToolResult } from "../../tools/executor"
+import { getMcpManager } from "../../mcp/client"
 
 interface QwenRouteDeps {
   logger: Logger
 }
+
+const MAX_TOOL_LOOPS = 10
 
 const QWEN_OAUTH_BASE_URL = 'https://chat.qwen.ai'
 const QWEN_OAUTH_DEVICE_CODE_ENDPOINT = `${QWEN_OAUTH_BASE_URL}/api/v1/oauth2/device/code`
@@ -197,7 +203,159 @@ export async function registerQwenRoutes(
     }
   })
 
-  // Qwen Chat API - proxy chat requests to Qwen using OAuth token
+  /**
+   * Streaming chat with tool execution loop for Qwen
+   */
+  async function streamWithToolLoop(
+    accessToken: string,
+    chatUrl: string,
+    initialRequest: any,
+    workspacePath: string,
+    enableTools: boolean,
+    rawResponse: any,
+    logger: Logger
+  ) {
+    let messages = [...initialRequest.messages]
+    let loopCount = 0
+    const model = initialRequest.model
+
+    while (loopCount < MAX_TOOL_LOOPS) {
+      loopCount++
+      logger.info({ loopCount, model }, "Starting Qwen tool loop iteration")
+
+      const response = await fetch(chatUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'text/event-stream'
+        },
+        body: JSON.stringify({
+          ...initialRequest,
+          messages,
+          stream: true,
+          tools: enableTools ? initialRequest.tools : undefined,
+          tool_choice: enableTools ? "auto" : undefined
+        })
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`Qwen API error (${response.status}): ${errorText}`)
+      }
+
+      if (!response.body) throw new Error("No response body")
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let textContent = ""
+      let hasToolCalls = false
+      let accumulatedToolCalls: Record<number, { id: string, name: string, arguments: string }> = {}
+      let buffer = ""
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split("\n")
+        buffer = lines.pop() || ""
+
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("data: ")) continue
+          const data = trimmed.slice(6).trim()
+          if (data === "[DONE]") {
+            if (!hasToolCalls) {
+              rawResponse.write('data: [DONE]\n\n')
+              return
+            }
+            break
+          }
+
+          let chunk: any
+          try {
+            chunk = JSON.parse(data)
+          } catch (e) {
+            continue
+          }
+
+          const choice = chunk.choices?.[0]
+          if (!choice) continue
+
+          // Pass through text content to client
+          if (choice.delta?.content) {
+            textContent += choice.delta.content
+            rawResponse.write(`data: ${JSON.stringify(chunk)}\n\n`)
+          }
+
+          // Accumulate tool calls
+          if (choice.delta?.tool_calls) {
+            hasToolCalls = true
+            for (const tc of choice.delta.tool_calls) {
+              const idx = tc.index ?? 0
+              if (!accumulatedToolCalls[idx]) {
+                accumulatedToolCalls[idx] = { id: tc.id || "", name: "", arguments: "" }
+              }
+              if (tc.id) accumulatedToolCalls[idx].id = tc.id
+              if (tc.function?.name) accumulatedToolCalls[idx].name += tc.function.name
+              if (tc.function?.arguments) accumulatedToolCalls[idx].arguments += tc.function.arguments
+            }
+          }
+
+          if (choice.finish_reason === "tool_calls") {
+            break
+          }
+
+          if (choice.finish_reason === "stop" && !hasToolCalls) {
+            rawResponse.write('data: [DONE]\n\n')
+            return
+          }
+        }
+      }
+
+      // If no tool calls, we're done
+      if (!hasToolCalls || !enableTools) {
+        rawResponse.write('data: [DONE]\n\n')
+        return
+      }
+
+      // Execute tools
+      const toolCalls: ToolCall[] = Object.values(accumulatedToolCalls).map(tc => ({
+        id: tc.id,
+        type: "function" as const,
+        function: { name: tc.name, arguments: tc.arguments }
+      }))
+
+      logger.info({ toolCalls: toolCalls.map(tc => tc.function.name) }, "Executing Qwen tool calls")
+
+      messages.push({
+        role: "assistant",
+        content: textContent || undefined,
+        tool_calls: toolCalls
+      })
+
+      const toolResults = await executeTools(workspacePath, toolCalls)
+
+      // Notify frontend
+      for (const result of toolResults) {
+        const toolEvent = {
+          type: "tool_result",
+          tool_call_id: result.tool_call_id,
+          content: result.content
+        }
+        rawResponse.write(`data: ${JSON.stringify(toolEvent)}\n\n`)
+        messages.push({
+          role: "tool",
+          content: result.content,
+          tool_call_id: result.tool_call_id
+        })
+      }
+    }
+
+    rawResponse.write('data: [DONE]\n\n')
+  }
+
+  // Qwen Chat API - with tool support
   app.post('/api/qwen/chat', {
     schema: {
       body: {
@@ -207,7 +365,9 @@ export async function registerQwenRoutes(
           model: { type: 'string' },
           messages: { type: 'array' },
           stream: { type: 'boolean' },
-          resource_url: { type: 'string' }
+          resource_url: { type: 'string' },
+          workspacePath: { type: 'string' },
+          enableTools: { type: 'boolean' }
         }
       }
     }
@@ -219,58 +379,59 @@ export async function registerQwenRoutes(
       }
 
       const accessToken = authHeader.substring(7)
-      const { model, messages, stream, resource_url } = request.body as any
+      const { model, messages, stream, resource_url, workspacePath, enableTools } = request.body as any
 
-      // Use resource_url from OAuth credentials to target the DashScope-compatible API
       const apiBaseUrl = normalizeQwenResourceUrl(resource_url)
       const normalizedModel = normalizeQwenModel(model)
       const chatUrl = `${apiBaseUrl}/chat/completions`
 
-      logger.info({ chatUrl, model: normalizedModel, messageCount: messages?.length }, "Proxying Qwen chat request")
+      // MCP Tool Loading
+      let allTools = [...CORE_TOOLS]
+      const effectiveWorkspacePath = workspacePath || process.cwd()
+      const toolsEnabled = enableTools !== false
 
-      const response = await fetch(chatUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
-          'Accept': stream ? 'text/event-stream' : 'application/json'
-        },
-        body: JSON.stringify({
-          model: normalizedModel,
-          messages,
-          stream: stream || false
-        })
-      })
-
-      if (!response.ok) {
-        const errorText = await response.text()
-        logger.error({ status: response.status, errorText }, "Qwen chat request failed")
-        return reply.status(response.status).send({ error: "Chat request failed", details: errorText })
+      if (toolsEnabled && effectiveWorkspacePath) {
+        try {
+          const mcpManager = getMcpManager()
+          await mcpManager.loadConfig(effectiveWorkspacePath)
+          const mcpTools = await mcpManager.getToolsAsOpenAIFormat()
+          allTools = [...CORE_TOOLS, ...mcpTools]
+        } catch (mcpError) {
+          logger.warn({ error: mcpError }, "Failed to load MCP tools for Qwen")
+        }
       }
 
-      if (stream && response.body) {
-        // Stream the response
+      logger.info({ chatUrl, model: normalizedModel, tools: allTools.length }, "Proxying Qwen chat with tools")
+
+      if (stream) {
         reply.raw.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
           'Connection': 'keep-alive',
         })
 
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const chunk = decoder.decode(value, { stream: true })
-            reply.raw.write(chunk)
-          }
-        } finally {
-          reader.releaseLock()
-          reply.raw.end()
-        }
+        await streamWithToolLoop(
+          accessToken,
+          chatUrl,
+          { model: normalizedModel, messages, tools: allTools },
+          effectiveWorkspacePath,
+          toolsEnabled,
+          reply.raw,
+          logger
+        )
       } else {
+        const response = await fetch(chatUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${accessToken}`
+          },
+          body: JSON.stringify({
+            model: normalizedModel,
+            messages,
+            stream: false
+          })
+        })
         const data = await response.json()
         return reply.send(data)
       }

@@ -2,7 +2,7 @@ import { FastifyInstance, FastifyReply } from "fastify"
 import { spawnSync } from "child_process"
 import { z } from "zod"
 import { existsSync, mkdirSync } from "fs"
-import { cp, readFile, writeFile } from "fs/promises"
+import { cp, readFile, writeFile, stat as readFileStat } from "fs/promises"
 import path from "path"
 import { WorkspaceManager } from "../../workspaces/manager"
 import { InstanceStore } from "../../storage/instance-store"
@@ -257,11 +257,121 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps) {
     const configPath = path.join(workspace.path, ".mcp.json")
     try {
       await writeFile(configPath, JSON.stringify(body.config, null, 2), "utf-8")
+
+      // Auto-load MCP config into the manager after saving
+      const { getMcpManager } = await import("../../mcp/client")
+      const mcpManager = getMcpManager()
+      await mcpManager.loadConfig(workspace.path)
+
       return { path: configPath, exists: true, config: body.config }
     } catch (error) {
       request.log.error({ err: error }, "Failed to write MCP config")
       reply.code(500)
       return { error: "Failed to write MCP config" }
+    }
+  })
+
+  // Get MCP connection status for a workspace
+  app.get<{ Params: { id: string } }>("/api/workspaces/:id/mcp-status", async (request, reply) => {
+    const workspace = deps.workspaceManager.get(request.params.id)
+    if (!workspace) {
+      reply.code(404)
+      return { error: "Workspace not found" }
+    }
+
+    try {
+      const { getMcpManager } = await import("../../mcp/client")
+      const mcpManager = getMcpManager()
+
+      // Load config if not already loaded
+      await mcpManager.loadConfig(workspace.path)
+
+      const status = mcpManager.getStatus()
+      const tools = await mcpManager.getAllTools()
+
+      return {
+        servers: status,
+        toolCount: tools.length,
+        tools: tools.map(t => ({ name: t.name, server: t.serverName, description: t.description }))
+      }
+    } catch (error) {
+      request.log.error({ err: error }, "Failed to get MCP status")
+      reply.code(500)
+      return { error: "Failed to get MCP status" }
+    }
+  })
+
+  // Connect all configured MCPs for a workspace
+  app.post<{ Params: { id: string } }>("/api/workspaces/:id/mcp-connect", async (request, reply) => {
+    const workspace = deps.workspaceManager.get(request.params.id)
+    if (!workspace) {
+      reply.code(404)
+      return { error: "Workspace not found" }
+    }
+
+    try {
+      const { getMcpManager } = await import("../../mcp/client")
+      const mcpManager = getMcpManager()
+
+      // Load and connect to all configured MCPs
+      await mcpManager.loadConfig(workspace.path)
+
+      // Get the tools to trigger connections
+      const tools = await mcpManager.getAllTools()
+      const status = mcpManager.getStatus()
+
+      return {
+        success: true,
+        servers: status,
+        toolCount: tools.length
+      }
+    } catch (error) {
+      request.log.error({ err: error }, "Failed to connect MCPs")
+      reply.code(500)
+      return { error: "Failed to connect MCPs" }
+    }
+  })
+
+  app.post<{
+    Params: { id: string }
+    Body: { name: string; description?: string; systemPrompt: string; mode?: string }
+  }>("/api/workspaces/:id/agents", async (request, reply) => {
+    const workspace = deps.workspaceManager.get(request.params.id)
+    if (!workspace) {
+      reply.code(404)
+      return { error: "Workspace not found" }
+    }
+
+    const { name, description, systemPrompt } = request.body
+    if (!name || !systemPrompt) {
+      reply.code(400)
+      return { error: "Name and systemPrompt are required" }
+    }
+
+    try {
+      const data = await deps.instanceStore.read(workspace.path)
+      const customAgents = data.customAgents || []
+
+      // Update existing or add new
+      const existingIndex = customAgents.findIndex(a => a.name === name)
+      const agentData = { name, description, prompt: systemPrompt }
+
+      if (existingIndex >= 0) {
+        customAgents[existingIndex] = agentData
+      } else {
+        customAgents.push(agentData)
+      }
+
+      await deps.instanceStore.write(workspace.path, {
+        ...data,
+        customAgents
+      })
+
+      return { success: true, agent: agentData }
+    } catch (error) {
+      request.log.error({ err: error }, "Failed to save custom agent")
+      reply.code(500)
+      return { error: "Failed to save custom agent" }
     }
   })
 
@@ -307,6 +417,53 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps) {
     }
 
     return workspace
+  })
+
+  // Serve static files from workspace for preview
+  app.get<{ Params: { id: string; "*": string } }>("/api/workspaces/:id/serve/*", async (request, reply) => {
+    const workspace = deps.workspaceManager.get(request.params.id)
+    if (!workspace) {
+      reply.code(404)
+      return { error: "Workspace not found" }
+    }
+
+    const relativePath = request.params["*"]
+    const filePath = path.join(workspace.path, relativePath)
+
+    // Security check: ensure file is within workspace.path
+    if (!filePath.startsWith(workspace.path)) {
+      reply.code(403)
+      return { error: "Access denied" }
+    }
+
+    if (!existsSync(filePath)) {
+      reply.code(404)
+      return { error: "File not found" }
+    }
+
+    const stat = await readFileStat(filePath)
+    if (!stat.isFile()) {
+      reply.code(400)
+      return { error: "Not a file" }
+    }
+
+    const ext = path.extname(filePath).toLowerCase()
+    const mimeTypes: Record<string, string> = {
+      ".html": "text/html",
+      ".htm": "text/html",
+      ".js": "application/javascript",
+      ".css": "text/css",
+      ".json": "application/json",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".svg": "image/svg+xml",
+      ".txt": "text/plain",
+    }
+
+    reply.type(mimeTypes[ext] || "application/octet-stream")
+    return await readFile(filePath)
   })
 }
 

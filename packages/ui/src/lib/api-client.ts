@@ -31,9 +31,9 @@ import { getLogger } from "./logger"
 
 const FALLBACK_API_BASE = "http://127.0.0.1:9898"
 const RUNTIME_BASE = typeof window !== "undefined" ? window.location?.origin : undefined
-const DEFAULT_BASE = typeof window !== "undefined" 
-  ? (window.__CODENOMAD_API_BASE__ ?? 
-     (window.location?.protocol === "file:" ? FALLBACK_API_BASE : (RUNTIME_BASE === "null" || !RUNTIME_BASE || RUNTIME_BASE.startsWith("file:") ? FALLBACK_API_BASE : RUNTIME_BASE)))
+const DEFAULT_BASE = typeof window !== "undefined"
+  ? (window.__CODENOMAD_API_BASE__ ??
+    (window.location?.protocol === "file:" ? FALLBACK_API_BASE : (RUNTIME_BASE === "null" || !RUNTIME_BASE || RUNTIME_BASE.startsWith("file:") ? FALLBACK_API_BASE : RUNTIME_BASE)))
   : FALLBACK_API_BASE
 const API_BASE = import.meta.env.VITE_CODENOMAD_API_BASE ?? DEFAULT_BASE
 
@@ -58,7 +58,7 @@ function buildEventsUrl(base: string | undefined, path: string): string {
   if (path.startsWith("http://") || path.startsWith("https://")) {
     return path
   }
-  
+
   let effectiveBase = base;
   if (typeof window !== "undefined" && window.location.protocol === "file:") {
     if (!effectiveBase || effectiveBase.startsWith("/") || effectiveBase.startsWith("file:")) {
@@ -117,6 +117,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 
 export const serverApi = {
+  getApiBase(): string {
+    return API_BASE_ORIGIN
+  },
   fetchWorkspaces(): Promise<WorkspaceDescriptor[]> {
     return request<WorkspaceDescriptor[]>("/api/workspaces")
   },
@@ -185,6 +188,20 @@ export const serverApi = {
       method: "PUT",
       body: JSON.stringify({ config }),
     })
+  },
+  fetchWorkspaceMcpStatus(id: string): Promise<{
+    servers: Record<string, { connected: boolean }>
+    toolCount: number
+    tools: Array<{ name: string; server: string; description: string }>
+  }> {
+    return request(`/api/workspaces/${encodeURIComponent(id)}/mcp-status`)
+  },
+  connectWorkspaceMcps(id: string): Promise<{
+    success: boolean
+    servers: Record<string, { connected: boolean }>
+    toolCount: number
+  }> {
+    return request(`/api/workspaces/${encodeURIComponent(id)}/mcp-connect`, { method: "POST" })
   },
 
   fetchConfig(): Promise<AppConfig> {

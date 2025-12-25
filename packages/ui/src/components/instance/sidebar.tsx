@@ -55,9 +55,9 @@ const getFileIcon = (fileName: string) => {
   return <FileCode size={16} class="text-blue-300" />
 }
 
-const FileTree: Component<{ 
-  node: FileNode; 
-  depth: number; 
+const FileTree: Component<{
+  node: FileNode;
+  depth: number;
   onSelect: (f: FileNode) => void;
   instanceId: string;
 }> = (props) => {
@@ -69,7 +69,7 @@ const FileTree: Component<{
     if (props.node.type === "directory") {
       const nextOpen = !isOpen()
       setIsOpen(nextOpen)
-      
+
       if (nextOpen && children().length === 0) {
         setIsLoading(true)
         try {
@@ -173,6 +173,11 @@ export const Sidebar: Component<SidebarProps> = (props) => {
     if (typeof window === "undefined") return
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ instanceId?: string }>).detail
+      console.log(`[Sidebar] Received FILE_CHANGE_EVENT`, {
+        detail,
+        currentInstanceId: props.instanceId,
+        match: detail?.instanceId === props.instanceId
+      });
       if (!detail || detail.instanceId !== props.instanceId) return
       void refreshRootFiles()
     }
@@ -316,18 +321,18 @@ export const Sidebar: Component<SidebarProps> = (props) => {
             </For>
           </Show>
           <Show when={activeTab() === "sessions"}>
-             <div class="flex flex-col gap-1">
-                <For each={props.sessions}>
-                  {(session) => (
-                    <div 
-                      onClick={() => props.onSessionSelect(session.id)}
-                      class={`px-3 py-1.5 rounded cursor-pointer text-sm transition-colors ${props.activeSessionId === session.id ? 'bg-blue-600/20 text-blue-400 border border-blue-500/20' : 'text-zinc-400 hover:bg-white/5'}`}
-                    >
-                      {session.title || session.id.slice(0, 8)}
-                    </div>
-                  )}
-                </For>
-             </div>
+            <div class="flex flex-col gap-1">
+              <For each={props.sessions}>
+                {(session) => (
+                  <div
+                    onClick={() => props.onSessionSelect(session.id)}
+                    class={`px-3 py-1.5 rounded cursor-pointer text-sm transition-colors ${props.activeSessionId === session.id ? 'bg-blue-600/20 text-blue-400 border border-blue-500/20' : 'text-zinc-400 hover:bg-white/5'}`}
+                  >
+                    {session.title || session.id.slice(0, 8)}
+                  </div>
+                )}
+              </For>
+            </div>
           </Show>
           <Show when={activeTab() === "search"}>
             <div class="flex flex-col gap-3">
@@ -473,11 +478,10 @@ export const Sidebar: Component<SidebarProps> = (props) => {
                       <button
                         type="button"
                         onClick={() => toggleSkillSelection(skill.id)}
-                        class={`w-full text-left px-3 py-2 rounded-md border transition-colors ${
-                          isSelected()
+                        class={`w-full text-left px-3 py-2 rounded-md border transition-colors ${isSelected()
                             ? "border-blue-500/60 bg-blue-500/10 text-blue-200"
                             : "border-white/10 bg-white/5 text-zinc-300 hover:text-white"
-                        }`}
+                          }`}
                       >
                         <div class="text-xs font-semibold">{skill.name}</div>
                         <Show when={skill.description}>

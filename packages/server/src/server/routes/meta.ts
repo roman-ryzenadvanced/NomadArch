@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify"
 import os from "os"
+import { existsSync } from "fs"
 import { NetworkAddress, ServerMeta, PortAvailabilityResponse } from "../../api-types"
 import { getAvailablePort } from "../../utils/port"
 
@@ -7,8 +8,54 @@ interface RouteDeps {
   serverMeta: ServerMeta
 }
 
+export interface ModeInfo {
+  mode: "lite" | "full"
+  binaryFreeMode: boolean
+  nativeSessions: boolean
+  opencodeBinaryAvailable: boolean
+  providers: {
+    qwen: boolean
+    zai: boolean
+    zen: boolean
+  }
+}
+
 export function registerMetaRoutes(app: FastifyInstance, deps: RouteDeps) {
   app.get("/api/meta", async () => buildMetaResponse(deps.serverMeta))
+
+  // Mode detection endpoint for Binary-Free Mode
+  app.get("/api/meta/mode", async (): Promise<ModeInfo> => {
+    // Check if any OpenCode binary is available
+    const opencodePaths = [
+      process.env.OPENCODE_PATH,
+      "opencode",
+      "opencode.exe",
+    ].filter(Boolean) as string[]
+
+    let binaryAvailable = false
+    for (const p of opencodePaths) {
+      if (existsSync(p)) {
+        binaryAvailable = true
+        break
+      }
+    }
+
+    // In Binary-Free Mode, we use native session management
+    const binaryFreeMode = !binaryAvailable
+
+    return {
+      mode: binaryFreeMode ? "lite" : "full",
+      binaryFreeMode,
+      nativeSessions: true, // Native sessions are always available
+      opencodeBinaryAvailable: binaryAvailable,
+      providers: {
+        qwen: true,  // Always available
+        zai: true,   // Always available
+        zen: true,   // Always available (needs API key)
+      }
+    }
+  })
+
   app.get("/api/ports/available", async () => {
     const port = await getAvailablePort(3000)
     const response: PortAvailabilityResponse = { port }

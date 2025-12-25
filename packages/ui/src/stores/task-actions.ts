@@ -16,14 +16,14 @@ export async function addTask(
   title: string
 ): Promise<{ id: string; taskSessionId?: string }> {
   const id = nanoid()
-  console.log("[task-actions] addTask started", { instanceId, sessionId, title, taskId: id });
+  // console.log("[task-actions] addTask started", { instanceId, sessionId, title, taskId: id });
   
   let taskSessionId: string | undefined
   const parentSession = sessions().get(instanceId)?.get(sessionId)
   const parentAgent = parentSession?.agent || ""
   const parentModel = parentSession?.model
   try {
-    console.log("[task-actions] creating new task session...");
+    // console.log("[task-actions] creating new task session...");
     const created = await createSession(instanceId, parentAgent || undefined, { skipAutoCleanup: true })
     taskSessionId = created.id
     withSession(instanceId, taskSessionId, (taskSession) => {
@@ -35,7 +35,7 @@ export async function addTask(
         taskSession.model = { ...parentModel }
       }
     })
-    console.log("[task-actions] task session created", { taskSessionId });
+    // console.log("[task-actions] task session created", { taskSessionId });
   } catch (error) {
     console.error("[task-actions] Failed to create session for task", error)
     showToastNotification({
@@ -62,7 +62,7 @@ export async function addTask(
       session.tasks = []
     }
     session.tasks = [newTask, ...session.tasks]
-    console.log("[task-actions] task added to session", { taskCount: session.tasks.length });
+    // console.log("[task-actions] task added to session", { taskCount: session.tasks.length });
   })
 
   return { id, taskSessionId }
@@ -74,7 +74,7 @@ export function addTaskMessage(
   taskId: string,
   messageId: string,
 ): void {
-  console.log("[task-actions] addTaskMessage called", { instanceId, sessionId, taskId, messageId });
+  // console.log("[task-actions] addTaskMessage called", { instanceId, sessionId, taskId, messageId });
   withSession(instanceId, sessionId, (session) => {
     let targetSessionId = sessionId
     let targetTaskId = taskId
@@ -82,7 +82,7 @@ export function addTaskMessage(
     // If this is a child session, the tasks are on the parent
     if (session.parentId && !session.tasks) {
       targetSessionId = session.parentId
-      console.log("[task-actions] task session detected, targeting parent", { parentId: session.parentId });
+      // console.log("[task-actions] task session detected, targeting parent", { parentId: session.parentId });
     }
 
     withSession(instanceId, targetSessionId, (targetSession) => {
@@ -105,9 +105,9 @@ export function addTaskMessage(
           updatedTasks[taskIndex] = updatedTask
           targetSession.tasks = updatedTasks
           
-          console.log("[task-actions] message ID added to task with reactivity", { taskId: task.id, messageCount: messageIds.length });
+          // console.log("[task-actions] message ID added to task with reactivity", { taskId: task.id, messageCount: messageIds.length });
         } else {
-          console.log("[task-actions] message ID already in task", { taskId: task.id });
+          // console.log("[task-actions] message ID already in task", { taskId: task.id });
         }
       } else {
         console.warn("[task-actions] task not found in session", { targetTaskId, sessionId, availableTaskCount: targetSession.tasks.length });

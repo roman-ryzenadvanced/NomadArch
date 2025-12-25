@@ -24,6 +24,8 @@ import { registerZAIRoutes } from "./routes/zai"
 import { registerOpenCodeZenRoutes } from "./routes/opencode-zen"
 import { registerSkillsRoutes } from "./routes/skills"
 import { registerContextEngineRoutes } from "./routes/context-engine"
+import { registerNativeSessionsRoutes } from "./routes/native-sessions"
+import { initSessionManager } from "../storage/session-store"
 import { ServerMeta } from "../api-types"
 import { InstanceStore } from "../storage/instance-store"
 
@@ -40,6 +42,7 @@ interface HttpServerDeps {
   uiStaticDir: string
   uiDevServerUrl?: string
   logger: Logger
+  dataDir?: string // For session storage
 }
 
 interface HttpServerStartResult {
@@ -55,6 +58,10 @@ export function createHttpServer(deps: HttpServerDeps) {
   const proxyLogger = deps.logger.child({ component: "proxy" })
   const apiLogger = deps.logger.child({ component: "http" })
   const sseLogger = deps.logger.child({ component: "sse" })
+
+  // Initialize session manager for Binary-Free Mode
+  const dataDir = deps.dataDir || path.join(process.cwd(), ".codenomad-data")
+  initSessionManager(dataDir)
 
   const sseClients = new Set<() => void>()
   const registerSseClient = (cleanup: () => void) => {
@@ -126,6 +133,15 @@ export function createHttpServer(deps: HttpServerDeps) {
   registerOpenCodeZenRoutes(app, { logger: deps.logger })
   registerSkillsRoutes(app)
   registerContextEngineRoutes(app)
+
+  // Register Binary-Free Mode native sessions routes
+  registerNativeSessionsRoutes(app, {
+    logger: deps.logger,
+    workspaceManager: deps.workspaceManager,
+    dataDir,
+    eventBus: deps.eventBus,
+  })
+
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger })
 
 

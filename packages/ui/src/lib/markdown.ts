@@ -260,9 +260,21 @@ function setupRenderer(isDark: boolean) {
     const resolvedLang = lang && lang.trim() ? lang.trim() : "text"
     const escapedLang = escapeHtml(resolvedLang)
 
+    const previewButton = resolvedLang === "html" ? `
+  <button class="code-block-preview" data-code="${encodedCode}" data-lang="${escapedLang}">
+    <svg class="preview-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+    <span class="preview-text">Preview</span>
+  </button>` : "";
+
     const header = `
 <div class="code-block-header">
-  <span class="code-block-language">${escapedLang}</span>
+  <div class="flex items-center gap-2">
+    <span class="code-block-language">${escapedLang}</span>
+    ${previewButton}
+  </div>
   <button class="code-block-copy" data-code="${encodedCode}">
     <svg class="copy-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>

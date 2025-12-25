@@ -1,7 +1,7 @@
-import { createSignal, Show, onMount, For, createMemo, createEffect, onCleanup } from "solid-js";
+import { createSignal, Show, onMount, For, createMemo, createEffect, onCleanup, untrack } from "solid-js";
 import { sessions, withSession, setActiveSession } from "@/stores/session-state";
 import { instances } from "@/stores/instances";
-import { sendMessage, compactSession, updateSessionAgent, updateSessionModelForSession } from "@/stores/session-actions";
+import { sendMessage, compactSession, updateSessionAgent, updateSessionModelForSession, forceReset } from "@/stores/session-actions";
 import { addTask, setActiveTask, archiveTask } from "@/stores/task-actions";
 import { messageStoreBus } from "@/stores/message-v2/bus";
 import MessageBlockList, { getMessageAnchorId } from "@/components/message-block-list";
@@ -42,6 +42,7 @@ import {
 } from "lucide-solid";
 import ModelSelector from "@/components/model-selector";
 import AgentSelector from "@/components/agent-selector";
+import { DebugOverlay, setForceResetFn } from "@/components/debug-overlay";
 import AttachmentChip from "@/components/attachment-chip";
 import { createFileAttachment } from "@/types/attachment";
 import type { InstanceMessageStore } from "@/stores/message-v2/instance-store";
@@ -145,26 +146,22 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   });
 
   const tokenStats = createMemo(() => {
-    const usage = sessionUsage();
-    return {
-      used: usage?.actualUsageTokens ?? 0,
-      total: usage?.totalCost ?? 0,
-      // input: usage?.inputTokens ?? 0,
-      // output: usage?.outputTokens ?? 0,
-      // reasoning: usage?.reasoningTokens ?? 0,
-      // cacheRead: usage?.cacheReadTokens ?? 0,
-      // cacheWrite: usage?.cacheWriteTokens ?? 0,
-      cost: usage?.totalCost ?? 0,
-    };
+    return untrack(() => {
+      const usage = sessionUsage();
+      return {
+        used: usage?.actualUsageTokens ?? 0,
+        total: usage?.totalCost ?? 0,
+        // input: usage?.inputTokens ?? 0,
+        // output: usage?.outputTokens ?? 0,
+        // reasoning: usage?.reasoningTokens ?? 0,
+        // cacheRead: usage?.cacheReadTokens ?? 0,
+        // cacheWrite: usage?.cacheWriteTokens ?? 0,
+        cost: usage?.totalCost ?? 0,
+      };
+    });
   });
 
-  // Get current model from active task session
-  const currentModel = createMemo(() => {
-    const instanceSessions = sessions().get(props.instanceId);
-    const session = instanceSessions?.get(activeTaskSessionId());
-    return session?.model?.modelId || "unknown";
-  });
-
+  // Get active task session ID (must be defined before memos that use it)
   const activeTaskSessionId = createMemo(() => {
     const task = selectedTask();
     return task?.taskSessionId || props.sessionId;
@@ -173,6 +170,13 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   const activeTaskSession = createMemo(() => {
     const instanceSessions = sessions().get(props.instanceId);
     return instanceSessions?.get(activeTaskSessionId());
+  });
+
+  // Get current model from active task session
+  const currentModel = createMemo(() => {
+    const instanceSessions = sessions().get(props.instanceId);
+    const session = instanceSessions?.get(activeTaskSessionId());
+    return session?.model?.modelId || "unknown";
   });
 
   const currentTaskAgent = createMemo(() => activeTaskSession()?.agent || "");
@@ -207,8 +211,6 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     // Show thinking while we're actively sending
     if (isSending()) return true;
 
-    // Only check the last message instead of iterating all messages
-    // This prevents O(n) reactive subscriptions during streaming
     const ids = filteredMessageIds();
     if (ids.length === 0) return false;
 
@@ -217,22 +219,34 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     return lastMsg?.role === "assistant" && (lastMsg.status === "streaming" || lastMsg.status === "sending");
   });
 
-  // Auto-scroll during streaming - must be after isAgentThinking is defined
-  createEffect(() => {
-    const streaming = isAgentThinking();
-    if (!streaming) return;
-
-    // During streaming, scroll periodically to keep up with content (unless user is scrolling)
-    const interval = setInterval(() => {
-      if (!userScrolling()) {
-        scrollToBottom();
-      }
-    }, 300);
-    return () => clearInterval(interval);
-  });
+  // Auto-scroll during streaming - DISABLED for performance testing
+  // createEffect(() => {
+  //   const streaming = isAgentThinking();
+  //   if (!streaming) return;
+  //
+  //   let lastScrollTime = 0;
+  //   const scrollThrottled = () => {
+  //     const now = Date.now();
+  //     if (now - lastScrollTime > 500) {
+  //       lastScrollTime = now;
+  //       if (!userScrolling()) {
+  //         scrollToBottom();
+  //       }
+  //     }
+  //   };
+  //
+  //   const interval = setInterval(() => {
+  //     if (!userScrolling()) {
+  //       requestAnimationFrame(scrollToBottom);
+  //     }
+  //   }, 200);
+  //   return () => clearInterval(interval);
+  // });
 
   // Auto-scroll when new messages arrive (throttled to count changes only)
   let lastScrolledCount = 0;
+  let scrollTimeoutId: ReturnType<typeof setTimeout> | undefined;
+
   createEffect(() => {
     const ids = filteredMessageIds();
     const count = ids.length;
@@ -242,14 +256,27 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     // Note: Streaming scrolling is handled by the interval in the isAgentThinking effect above
     if (count !== lastScrolledCount && count > 0 && !userScrolling()) {
       lastScrolledCount = count;
+
+      // Clear any existing timeout to prevent timer accumulation
+      if (scrollTimeoutId) {
+        clearTimeout(scrollTimeoutId);
+      }
+
+      // Use requestAnimationFrame for smoother scrolling without locking specific frames
       requestAnimationFrame(() => {
-        setTimeout(scrollToBottom, 50);
+        scrollToBottom();
       });
     }
   });
 
   // Scroll event listener to detect user scrolling
   onMount(() => {
+    // Wire up debug overlay reset function (must be inside onMount to avoid SolidJS errors)
+    setForceResetFn(() => {
+      forceReset();
+      setIsSending(false);
+    });
+
     const handleScroll = () => {
       if (scrollContainer) {
         const isScrollingUp = scrollContainer.scrollTop < lastScrollTop();
@@ -270,8 +297,22 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
     container?.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
-      container?.removeEventListener('scroll', handleScroll);
+      // Enhanced cleanup: remove scroll listener and clear any pending timeouts
+      if (container) {
+        container.removeEventListener('scroll', handleScroll);
+      }
+      // Clear any pending scroll timeout
+      if (scrollTimeoutId) {
+        clearTimeout(scrollTimeoutId);
+      }
     };
+  });
+
+  // Additional cleanup on component unmount
+  onCleanup(() => {
+    if (scrollTimeoutId) {
+      clearTimeout(scrollTimeoutId);
+    }
   });
 
   const handleSendMessage = async () => {
@@ -371,7 +412,15 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
   };
 
   // Stop/cancel the current agent operation
-  const handleStopAgent = async () => {
+  const handleStopAgent = async (e?: MouseEvent) => {
+    // Check for Force Reset (Shift + Click)
+    if (e?.shiftKey) {
+      log.warn("Shift+Click detected on Stop Agent - Triggering Force Reset");
+      forceReset();
+      setIsSending(false);
+      return;
+    }
+
     const task = selectedTask();
     if (!task) return;
 
@@ -447,6 +496,7 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
 
   return (
     <main class="absolute inset-0 flex flex-col bg-[#0a0a0b] text-zinc-300 font-sans selection:bg-indigo-500/30 overflow-hidden">
+      <DebugOverlay />
       {/* Header */}
       <header class="h-14 px-4 flex items-center justify-between bg-zinc-900/60 backdrop-blur-xl border-b border-white/5 relative z-30 shrink-0">
         <div class="flex items-center space-x-3">
@@ -875,7 +925,7 @@ export default function MultiTaskChat(props: MultiTaskChatProps) {
                     <button
                       onClick={handleStopAgent}
                       class="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-all border border-rose-500/30"
-                      title="Stop response"
+                      title="Stop response (Shift+Click to Force Reset UI)"
                     >
                       <StopCircle size={12} class="inline-block mr-1" />
                       Stop

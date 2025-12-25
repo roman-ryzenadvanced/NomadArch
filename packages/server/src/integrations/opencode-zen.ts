@@ -42,19 +42,55 @@ export type ZenModel = z.infer<typeof ZenModelSchema>
 
 // Chat message schema (OpenAI-compatible)
 export const ChatMessageSchema = z.object({
-    role: z.enum(["user", "assistant", "system"]),
-    content: z.string()
+    role: z.enum(["user", "assistant", "system", "tool"]),
+    content: z.string().optional(),
+    tool_calls: z.array(z.object({
+        id: z.string(),
+        type: z.literal("function"),
+        function: z.object({
+            name: z.string(),
+            arguments: z.string()
+        })
+    })).optional(),
+    tool_call_id: z.string().optional()
 })
 
 export type ChatMessage = z.infer<typeof ChatMessageSchema>
 
 // Chat request schema
+// Tool Definition Schema
+export const ToolDefinitionSchema = z.object({
+    type: z.literal("function"),
+    function: z.object({
+        name: z.string(),
+        description: z.string(),
+        parameters: z.object({
+            type: z.literal("object"),
+            properties: z.record(z.any()),
+            required: z.array(z.string()).optional()
+        })
+    })
+})
+
+export type ToolDefinition = z.infer<typeof ToolDefinitionSchema>
+
 export const ChatRequestSchema = z.object({
     model: z.string(),
     messages: z.array(ChatMessageSchema),
     stream: z.boolean().default(true),
     temperature: z.number().optional(),
-    max_tokens: z.number().optional()
+    max_tokens: z.number().optional(),
+    tools: z.array(ToolDefinitionSchema).optional(),
+    tool_choice: z.union([
+        z.literal("auto"),
+        z.literal("none"),
+        z.object({
+            type: z.literal("function"),
+            function: z.object({ name: z.string() })
+        })
+    ]).optional(),
+    workspacePath: z.string().optional(),
+    enableTools: z.boolean().optional()
 })
 
 export type ChatRequest = z.infer<typeof ChatRequestSchema>

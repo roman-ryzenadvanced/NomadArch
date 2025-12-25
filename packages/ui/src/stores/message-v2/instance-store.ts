@@ -1,4 +1,4 @@
-import { batch } from "solid-js"
+import { batch, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import type { SetStoreFunction } from "solid-js/store"
 import { getLogger } from "../../lib/logger"
@@ -43,6 +43,7 @@ function createInitialState(instanceId: string): InstanceMessageState {
     usage: {},
     scrollState: {},
     latestTodos: {},
+    streamingUpdateCount: 0,
   }
 }
 
@@ -214,7 +215,10 @@ export interface InstanceMessageStore {
   getMessage: (messageId: string) => MessageRecord | undefined
   getLatestTodoSnapshot: (sessionId: string) => LatestTodoSnapshot | undefined
   clearSession: (sessionId: string) => void
+  beginStreamingUpdate: () => void
+  endStreamingUpdate: () => void
   clearInstance: () => void
+  isStreaming: () => boolean
 }
 
 export function createInstanceMessageStore(instanceId: string, hooks?: MessageStoreHooks): InstanceMessageStore {
@@ -271,6 +275,7 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
 
   function bumpSessionRevision(sessionId: string) {
     if (!sessionId) return
+    if (state.streamingUpdateCount > 0) return
     setState("sessionRevisions", sessionId, (value = 0) => value + 1)
   }
 
@@ -282,9 +287,9 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
     setState("usage", sessionId, (current) => {
       const draft = current
         ? {
-            ...current,
-            entries: { ...current.entries },
-          }
+          ...current,
+          entries: { ...current.entries },
+        }
         : createEmptyUsageState()
       updater(draft)
       return draft
@@ -464,23 +469,31 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
 
     let nextRecord: MessageRecord | undefined
 
-    setState("messages", input.id, (previous) => {
-      const revision = previous ? previous.revision + (shouldBump ? 1 : 0) : 0
-      const record: MessageRecord = {
-        id: input.id,
-        sessionId: input.sessionId,
-        role: input.role,
-        status: input.status,
-        createdAt: input.createdAt ?? previous?.createdAt ?? now,
-        updatedAt: input.updatedAt ?? now,
-        isEphemeral: input.isEphemeral ?? previous?.isEphemeral ?? false,
-        revision,
-        partIds: normalizedParts ? normalizedParts.ids : previous?.partIds ?? [],
-        parts: normalizedParts ? normalizedParts.map : previous?.parts ?? {},
-      }
-      nextRecord = record
-      return record
-    })
+    const updateState = () => {
+      setState("messages", input.id, (previous) => {
+        const revision = previous ? previous.revision + (shouldBump ? 1 : 0) : 0
+        const record: MessageRecord = {
+          id: input.id,
+          sessionId: input.sessionId,
+          role: input.role,
+          status: input.status,
+          createdAt: input.createdAt ?? previous?.createdAt ?? now,
+          updatedAt: input.updatedAt ?? now,
+          isEphemeral: input.isEphemeral ?? previous?.isEphemeral ?? false,
+          revision,
+          partIds: normalizedParts ? normalizedParts.ids : previous?.partIds ?? [],
+          parts: normalizedParts ? normalizedParts.map : previous?.parts ?? {},
+        }
+        nextRecord = record
+        return record
+      })
+    }
+
+    if (state.streamingUpdateCount > 0) {
+      untrack(updateState)
+    } else {
+      updateState()
+    }
 
     if (nextRecord) {
       maybeUpdateLatestTodoFromRecord(nextRecord)
@@ -512,30 +525,33 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
       bufferPendingPart({ messageId: input.messageId, part: input.part, receivedAt: Date.now() })
       return
     }
- 
+
     const partId = ensurePartId(input.messageId, input.part, message.partIds.length)
     const cloned = clonePart(input.part)
- 
-    setState(
-      "messages",
-      input.messageId,
-      produce((draft: MessageRecord) => {
-        if (!draft.partIds.includes(partId)) {
-          draft.partIds = [...draft.partIds, partId]
-        }
-        const existing = draft.parts[partId]
-        const nextRevision = existing ? existing.revision + 1 : 0
-        draft.parts[partId] = {
-          id: partId,
-          data: cloned,
-          revision: nextRevision,
-        }
-        draft.updatedAt = Date.now()
-        if (input.bumpRevision ?? true) {
-          draft.revision += 1
-        }
-      }),
-    )
+
+    const updateFn = produce((draft: MessageRecord) => {
+      if (!draft.partIds.includes(partId)) {
+        draft.partIds = [...draft.partIds, partId]
+      }
+      const existing = draft.parts[partId]
+      const nextRevision = existing ? existing.revision + 1 : 0
+      draft.parts[partId] = {
+        id: partId,
+        data: cloned,
+        revision: nextRevision,
+      }
+      draft.updatedAt = Date.now()
+      if (input.bumpRevision ?? true) {
+        draft.revision += 1
+      }
+    })
+
+    const updateMessage = () => setState("messages", input.messageId, updateFn)
+    if (state.streamingUpdateCount > 0) {
+      untrack(updateMessage)
+    } else {
+      updateMessage()
+    }
 
     if (isCompletedTodoPart(cloned)) {
       recordLatestTodoSnapshot(message.sessionId, {
@@ -544,7 +560,7 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
         timestamp: Date.now(),
       })
     }
- 
+
     // Any part update can change the rendered height of the message
     // list, so we treat it as a session revision for scroll purposes.
     bumpSessionRevision(message.sessionId)
@@ -637,8 +653,15 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
     if (!messageId) return
     messageInfoCache.set(messageId, info)
     const nextVersion = (state.messageInfoVersion[messageId] ?? 0) + 1
-    setState("messageInfoVersion", messageId, nextVersion)
-    updateUsageWithInfo(info)
+    if (state.streamingUpdateCount > 0) {
+      setState("messageInfoVersion", messageId, nextVersion)
+      updateUsageWithInfo(info)
+    } else {
+      untrack(() => {
+        setState("messageInfoVersion", messageId, nextVersion)
+        updateUsageWithInfo(info)
+      })
+    }
   }
 
   function getMessageInfo(messageId: string) {
@@ -775,16 +798,16 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
     return state.scrollState[key]
   }
 
-   function clearSession(sessionId: string) {
-     if (!sessionId) return
+  function clearSession(sessionId: string) {
+    if (!sessionId) return
 
     const messageIds = Object.values(state.messages)
       .filter((record) => record.sessionId === sessionId)
       .map((record) => record.id)
- 
+
     storeLog.info("Clearing session data", { instanceId, sessionId, messageCount: messageIds.length })
     clearRecordDisplayCacheForMessages(instanceId, messageIds)
- 
+
     batch(() => {
       setState("messages", (prev) => {
         const next = { ...prev }
@@ -854,46 +877,60 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
     })
 
     clearLatestTodoSnapshot(sessionId)
- 
+
     hooks?.onSessionCleared?.(instanceId, sessionId)
   }
 
- 
-   function clearInstance() {
-     messageInfoCache.clear()
-     setState(reconcile(createInitialState(instanceId)))
-   }
- 
-   return {
 
-     instanceId,
-     state,
-     setState,
-     addOrUpdateSession,
-     hydrateMessages,
-     upsertMessage,
-     applyPartUpdate,
-     bufferPendingPart,
-     flushPendingParts,
-     replaceMessageId,
-     setMessageInfo,
-     getMessageInfo,
-     upsertPermission,
-     removePermission,
-     getPermissionState,
-     setSessionRevert,
-     getSessionRevert,
-     rebuildUsage,
-     getSessionUsage,
-     setScrollSnapshot,
-     getScrollSnapshot,
-     getSessionRevision: getSessionRevisionValue,
-      getSessionMessageIds: (sessionId: string) => state.sessions[sessionId]?.messageIds ?? [],
-      getMessage: (messageId: string) => state.messages[messageId],
-      getLatestTodoSnapshot: (sessionId: string) => state.latestTodos[sessionId],
-      clearSession,
-      clearInstance,
-    }
+  function clearInstance() {
+    messageInfoCache.clear()
+    setState(reconcile(createInitialState(instanceId)))
   }
+
+  function beginStreamingUpdate() {
+    setState("streamingUpdateCount", (count) => count + 1)
+  }
+
+  function endStreamingUpdate() {
+    setState("streamingUpdateCount", (count) => Math.max(0, count - 1))
+  }
+
+  function isStreaming() {
+    return state.streamingUpdateCount > 0
+  }
+
+  return {
+    instanceId,
+    state,
+    setState,
+    addOrUpdateSession,
+    hydrateMessages,
+    upsertMessage,
+    applyPartUpdate,
+    bufferPendingPart,
+    flushPendingParts,
+    replaceMessageId,
+    setMessageInfo,
+    getMessageInfo,
+    upsertPermission,
+    removePermission,
+    getPermissionState,
+    setSessionRevert,
+    getSessionRevert,
+    rebuildUsage,
+    getSessionUsage,
+    setScrollSnapshot,
+    getScrollSnapshot,
+    getSessionRevision: getSessionRevisionValue,
+    getSessionMessageIds: (sessionId: string) => state.sessions[sessionId]?.messageIds ?? [],
+    getMessage: (messageId: string) => state.messages[messageId],
+    getLatestTodoSnapshot: (sessionId: string) => state.latestTodos[sessionId],
+    clearSession,
+    clearInstance,
+    beginStreamingUpdate,
+    endStreamingUpdate,
+    isStreaming,
+  }
+}
 
 

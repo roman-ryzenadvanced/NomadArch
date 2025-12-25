@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, createRoot } from "solid-js"
 import type { LatestReleaseInfo, WorkspaceEventPayload } from "../../../server/src/api-types"
 import { getServerMeta } from "../lib/server-meta"
 import { serverEvents } from "../lib/server-events"
@@ -29,30 +29,33 @@ function ensureVisibilityEffect() {
   }
   visibilityEffectInitialized = true
 
-  createEffect(() => {
-    const release = availableRelease()
-    const shouldShow = Boolean(release) && (!hasInstances() || showFolderSelection())
+  // Use createRoot to properly scope this effect
+  createRoot(() => {
+    createEffect(() => {
+      const release = availableRelease()
+      const shouldShow = Boolean(release) && (!hasInstances() || showFolderSelection())
 
-    if (!shouldShow || !release) {
-      dismissActiveToast()
-      return
-    }
+      if (!shouldShow || !release) {
+        dismissActiveToast()
+        return
+      }
 
-    if (!activeToast || activeToastVersion !== release.version) {
-      dismissActiveToast()
-      activeToast = showToastNotification({
-        title: `NomadArch ${release.version}`,
-        message: release.channel === "dev" ? "Dev release build available." : "New stable build on GitHub.",
-        variant: "info",
-        duration: Number.POSITIVE_INFINITY,
-        position: "bottom-right",
-        action: {
-          label: "View release",
-          href: release.url,
-        },
-      })
-      activeToastVersion = release.version
-    }
+      if (!activeToast || activeToastVersion !== release.version) {
+        dismissActiveToast()
+        activeToast = showToastNotification({
+          title: `NomadArch ${release.version}`,
+          message: release.channel === "dev" ? "Dev release build available." : "New stable build on GitHub.",
+          variant: "info",
+          duration: Number.POSITIVE_INFINITY,
+          position: "bottom-right",
+          action: {
+            label: "View release",
+            href: release.url,
+          },
+        })
+        activeToastVersion = release.version
+      }
+    })
   })
 }
 

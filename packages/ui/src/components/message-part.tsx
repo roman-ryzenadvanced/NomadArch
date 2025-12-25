@@ -14,8 +14,8 @@ interface MessagePartProps {
   instanceId: string
   sessionId: string
   onRendered?: () => void
- }
- export default function MessagePart(props: MessagePartProps) {
+}
+export default function MessagePart(props: MessagePartProps) {
 
   const { isDark } = useTheme()
   const { preferences } = useConfig()
@@ -80,7 +80,7 @@ interface MessagePartProps {
     }
     return {
       id: part.id,
-      type: "text", 
+      type: "text",
       text: "",
       synthetic: false
     }
@@ -97,16 +97,17 @@ interface MessagePartProps {
         <Show when={!(props.part.type === "text" && props.part.synthetic && isAssistantMessage()) && partHasRenderableText(props.part)}>
           <div class={textContainerClass()}>
             <Show
-               when={isAssistantMessage()}
-               fallback={<span>{plainTextContent()}</span>}
-             >
+              when={isAssistantMessage()}
+              fallback={<span>{plainTextContent()}</span>}
+            >
               <Markdown
                 part={createTextPartForMarkdown()}
                 isDark={isDark()}
                 size={isAssistantMessage() ? "tight" : "base"}
                 onRendered={props.onRendered}
+                instanceId={props.instanceId}
               />
-             </Show>
+            </Show>
 
           </div>
         </Show>

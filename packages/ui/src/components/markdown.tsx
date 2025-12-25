@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onMount, onCleanup } from "solid-js"
+import { addDebugLog } from "./debug-overlay"
 import { renderMarkdown, onLanguagesLoaded, initMarkdown, decodeHtmlEntities } from "../lib/markdown"
 import type { TextPart, RenderCache } from "../types/message"
 import { getLogger } from "../lib/logger"
@@ -16,6 +17,7 @@ interface MarkdownProps {
   size?: "base" | "sm" | "tight"
   disableHighlight?: boolean
   onRendered?: () => void
+  instanceId: string
 }
 
 export function Markdown(props: MarkdownProps) {
@@ -27,7 +29,7 @@ export function Markdown(props: MarkdownProps) {
     Promise.resolve().then(() => props.onRendered?.())
   }
 
-  createEffect(async () => {
+  createEffect(() => {
     const part = props.part
     const rawText = typeof part.text === "string" ? part.text : ""
     const text = decodeHtmlEntities(rawText)
@@ -39,6 +41,7 @@ export function Markdown(props: MarkdownProps) {
 
     latestRequestedText = text
 
+    // 1. Check Synchronous Local Cache
     const localCache = part.renderCache
     if (localCache && localCache.text === text && localCache.theme === themeKey) {
       setHtml(localCache.html)
@@ -46,6 +49,7 @@ export function Markdown(props: MarkdownProps) {
       return
     }
 
+    // 2. Check Global Cache
     const globalCache = markdownRenderCache.get(cacheKey)
     if (globalCache && globalCache.text === text) {
       setHtml(globalCache.html)
@@ -54,11 +58,13 @@ export function Markdown(props: MarkdownProps) {
       return
     }
 
-    if (!highlightEnabled) {
-      part.renderCache = undefined
+    // 3. Throttle/Debounce Rendering for new content
+    // We delay the expensive async render to avoid choking the main thread during rapid streaming
+    const performRender = async () => {
+      if (latestRequestedText !== text) return // Stale
 
       try {
-        const rendered = await renderMarkdown(text, { suppressHighlight: true })
+        const rendered = await renderMarkdown(text, { suppressHighlight: !highlightEnabled })
 
         if (latestRequestedText === text) {
           const cacheEntry: RenderCache = { text, html: rendered, theme: themeKey }
@@ -70,36 +76,18 @@ export function Markdown(props: MarkdownProps) {
       } catch (error) {
         log.error("Failed to render markdown:", error)
         if (latestRequestedText === text) {
-          const cacheEntry: RenderCache = { text, html: text, theme: themeKey }
-          setHtml(text)
-          part.renderCache = cacheEntry
-          markdownRenderCache.set(cacheKey, cacheEntry)
-          notifyRendered()
+          setHtml(text) // Fallback
         }
       }
-      return
     }
 
-    try {
-      const rendered = await renderMarkdown(text)
+    // Heuristic: If text length matches cache length + small amount, it's streaming.
+    // We can debounce. If it's a huge jump (initial load), render immediately.
+    // For now, always debounce slightly to unblock main thread.
+    // Using 200ms (was 50ms) for less frequent but smoother updates
+    const timerId = setTimeout(performRender, 200)
 
-      if (latestRequestedText === text) {
-        const cacheEntry: RenderCache = { text, html: rendered, theme: themeKey }
-        setHtml(rendered)
-        part.renderCache = cacheEntry
-        markdownRenderCache.set(cacheKey, cacheEntry)
-        notifyRendered()
-      }
-    } catch (error) {
-      log.error("Failed to render markdown:", error)
-      if (latestRequestedText === text) {
-        const cacheEntry: RenderCache = { text, html: text, theme: themeKey }
-        setHtml(text)
-        part.renderCache = cacheEntry
-        markdownRenderCache.set(cacheKey, cacheEntry)
-        notifyRendered()
-      }
-    }
+    onCleanup(() => clearTimeout(timerId))
   })
 
   onMount(() => {
@@ -120,6 +108,31 @@ export function Markdown(props: MarkdownProps) {
               copyText.textContent = "Copy"
             }, 2000)
           }
+        }
+        return
+      }
+
+      const previewButton = target.closest(".code-block-preview") as HTMLButtonElement
+      if (previewButton) {
+        e.preventDefault()
+        const code = previewButton.getAttribute("data-code")
+        const lang = previewButton.getAttribute("data-lang")
+
+        if (code && lang === "html") {
+          const decodedCode = decodeURIComponent(code)
+
+          // Try to find a filename in the text part
+          const contentText = props.part.text || ""
+          const fileMatch = contentText.match(/(\w+\.html)/)
+          const fileName = fileMatch ? fileMatch[1] : null
+
+          window.dispatchEvent(new CustomEvent("MANUAL_PREVIEW_EVENT", {
+            detail: {
+              code: decodedCode,
+              fileName: fileName,
+              instanceId: props.instanceId
+            }
+          }))
         }
       }
     }

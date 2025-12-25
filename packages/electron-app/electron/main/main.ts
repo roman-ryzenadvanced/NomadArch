@@ -28,6 +28,16 @@ if (isMac) {
   app.commandLine.appendSwitch("disable-spell-checking")
 }
 
+// Windows: Use Edge WebView2 rendering for better performance
+if (process.platform === "win32") {
+  app.commandLine.appendSwitch("enable-features", "WebViewTagWebComponent,WebView2")
+  app.commandLine.appendSwitch("disable-gpu-sandbox")
+  app.commandLine.appendSwitch("enable-gpu-rasterization")
+  app.commandLine.appendSwitch("enable-zero-copy")
+  app.commandLine.appendSwitch("disable-background-timer-throttling")
+  app.commandLine.appendSwitch("disable-renderer-backgrounding")
+}
+
 function getIconPath() {
   if (app.isPackaged) {
     return join(process.resourcesPath, "icon.png")

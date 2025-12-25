@@ -1,4 +1,5 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js"
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, untrack } from "solid-js"
+import { addDebugLog } from "./debug-overlay"
 import MessageItem from "./message-item"
 import ToolCall from "./tool-call"
 import type { InstanceMessageStore } from "../stores/message-v2/instance-store"
@@ -215,13 +216,29 @@ interface MessageBlockProps {
 }
 
 export default function MessageBlock(props: MessageBlockProps) {
-  const record = createMemo(() => props.store().getMessage(props.messageId))
-  const messageInfo = createMemo(() => props.store().getMessageInfo(props.messageId))
+  // CRITICAL FIX: Use untrack for store access to prevent cascading updates during streaming
+  // The component will still re-render when needed via the Index component in MessageBlockList
+  const record = createMemo(() => {
+    // Only create reactive dependency on message ID, not content
+    const id = props.messageId;
+    return untrack(() => props.store().getMessage(id));
+  })
+  const messageInfo = createMemo(() => {
+    const id = props.messageId;
+    return untrack(() => props.store().getMessageInfo(id));
+  })
   const sessionCache = getSessionRenderCache(props.instanceId, props.sessionId)
+
+  // CRITICAL: Use a throttled revision check to avoid re-computing on every streaming chunk
+  const [lastProcessedRevision, setLastProcessedRevision] = createSignal(0);
 
   const block = createMemo<MessageDisplayBlock | null>(() => {
     const current = record()
     if (!current) return null
+
+    // OPTIMIZATION: Skip cache during streaming (revision changes too fast)
+    // Just return a basic block structure that will be updated when streaming completes
+    const isStreaming = current.status === "streaming" || current.status === "sending";
 
     const index = props.messageIndex
     const lastAssistantIdx = props.lastAssistantIndex()
@@ -236,9 +253,11 @@ export default function MessageBlock(props: MessageBlockProps) {
           : infoTime.created ?? 0
     const infoError = (info as { error?: { name?: string } } | undefined)?.error
     const infoErrorName = typeof infoError?.name === "string" ? infoError.name : ""
+
+    // Skip revision in cache signature during streaming
     const cacheSignature = [
       current.id,
-      current.revision,
+      isStreaming ? "streaming" : current.revision,
       isQueued ? 1 : 0,
       props.showThinking() ? 1 : 0,
       props.thinkingDefaultExpanded() ? 1 : 0,
@@ -270,25 +289,23 @@ export default function MessageBlock(props: MessageBlockProps) {
         current.role === "assistant" &&
         !agentMetaAttached &&
         pendingParts.some((part) => partHasRenderableText(part))
-      let cached = sessionCache.messageItems.get(segmentKey)
-      if (!cached) {
-        cached = {
-          type: "content",
-          key: segmentKey,
-          record: current,
-          parts: pendingParts.slice(),
-          messageInfo: info,
-          isQueued,
-          showAgentMeta: shouldShowAgentMeta,
-        }
-        sessionCache.messageItems.set(segmentKey, cached)
-      } else {
-        cached.record = current
-        cached.parts = pendingParts.slice()
-        cached.messageInfo = info
-        cached.isQueued = isQueued
-        cached.showAgentMeta = shouldShowAgentMeta
+
+      // Always create a fresh object to ensure granular reactivity in <For>
+      // when we remove 'keyed' from <Show>. If we mutated properties
+      // on an existing object, <For> would assume identity match and skip updates.
+      const cached: ContentDisplayItem = {
+        type: "content",
+        key: segmentKey,
+        record: current,
+        parts: pendingParts.slice(),
+        messageInfo: info,
+        isQueued,
+        showAgentMeta: shouldShowAgentMeta,
       }
+
+      // Update cache with the new version (for potential stability elsewhere, though less critical now)
+      sessionCache.messageItems.set(segmentKey, cached)
+
       if (shouldShowAgentMeta) {
         agentMetaAttached = true
       }
@@ -396,10 +413,10 @@ export default function MessageBlock(props: MessageBlockProps) {
   })
 
   return (
-    <Show when={block()} keyed>
+    <Show when={block()}>
       {(resolvedBlock) => (
-        <div class="message-stream-block" data-message-id={resolvedBlock.record.id}>
-          <For each={resolvedBlock.items}>
+        <div class="message-stream-block" data-message-id={resolvedBlock().record.id}>
+          <For each={resolvedBlock().items}>
             {(item) => (
               <Switch>
                 <Match when={item.type === "content"}>
