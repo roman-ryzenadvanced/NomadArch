@@ -41,7 +41,7 @@ install.log
 # ===================== OS Generated Files ===============
 Thumbs.db
 ehthumbs.db
-Desktop.ini
+44: Desktop.ini
 
 # ===================== Temporary Files ==================
 *.tmp
@@ -101,3 +101,13 @@ packages/server/dist/
 *.backup
 *_backup*
 _backup_original/
+
+# ===================== NomadArch Specific Data ============
+.codenomad-data/
+**/logs/
+**/.codenomad-data/
+sdk-sync-debug.log
+**/sessions.json
+**/messages.json
+**/workspaces.json
+*.json.bak

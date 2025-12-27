@@ -26,7 +26,7 @@ import {
   setActiveParentSession,
   setActiveSession,
   setSessionDraftPrompt,
- } from "./session-state"
+} from "./session-state"
 
 import { getDefaultModel } from "./session-models"
 import {
@@ -35,6 +35,7 @@ import {
   fetchAgents,
   fetchProviders,
   fetchSessions,
+  syncSessionsFromSdk,
   forkSession,
   loadMessages,
 } from "./session-api"
@@ -88,6 +89,7 @@ export {
   fetchAgents,
   fetchProviders,
   fetchSessions,
+  syncSessionsFromSdk,
   forkSession,
   getActiveParentSession,
   getActiveSession,

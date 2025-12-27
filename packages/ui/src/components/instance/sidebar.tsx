@@ -7,6 +7,8 @@ import {
   Settings,
   Plug,
   Sparkles,
+  RefreshCw,
+  Download,
   ChevronRight,
   ChevronDown,
   Folder,
@@ -21,6 +23,7 @@ import InstanceServiceStatus from "../instance-service-status"
 import McpManager from "../mcp-manager"
 import { catalog, catalogLoading, catalogError, loadCatalog } from "../../stores/skills"
 import { getSessionSkills, setSessionSkills } from "../../stores/session-state"
+import { syncSessionsFromSdk } from "../../stores/session-api"
 
 export interface FileNode {
   name: string
@@ -132,6 +135,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
   const [rootFiles, setRootFiles] = createSignal<FileNode[]>([])
   const [lastRequestedTab, setLastRequestedTab] = createSignal<string | null>(null)
   const [searchQuery, setSearchQuery] = createSignal("")
+  const [syncing, setSyncing] = createSignal(false)
   const [searchResults, setSearchResults] = createSignal<FileNode[]>([])
   const [searchLoading, setSearchLoading] = createSignal(false)
   const [gitStatus, setGitStatus] = createSignal<{
@@ -322,6 +326,25 @@ export const Sidebar: Component<SidebarProps> = (props) => {
           </Show>
           <Show when={activeTab() === "sessions"}>
             <div class="flex flex-col gap-1">
+              <div class="px-2 mb-2">
+                <button
+                  onClick={async () => {
+                    setSyncing(true)
+                    try {
+                      await syncSessionsFromSdk(props.instanceId)
+                    } finally {
+                      setSyncing(false)
+                    }
+                  }}
+                  disabled={syncing()}
+                  class="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wide rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 hover:bg-blue-500/20 disabled:opacity-50 transition-all"
+                >
+                  <Show when={syncing()} fallback={<Download size={14} />}>
+                    <RefreshCw size={14} class="animate-spin" />
+                  </Show>
+                  {syncing() ? "Syncing..." : "Sync SDK Sessions"}
+                </button>
+              </div>
               <For each={props.sessions}>
                 {(session) => (
                   <div
@@ -479,8 +502,8 @@ export const Sidebar: Component<SidebarProps> = (props) => {
                         type="button"
                         onClick={() => toggleSkillSelection(skill.id)}
                         class={`w-full text-left px-3 py-2 rounded-md border transition-colors ${isSelected()
-                            ? "border-blue-500/60 bg-blue-500/10 text-blue-200"
-                            : "border-white/10 bg-white/5 text-zinc-300 hover:text-white"
+                          ? "border-blue-500/60 bg-blue-500/10 text-blue-200"
+                          : "border-white/10 bg-white/5 text-zinc-300 hover:text-white"
                           }`}
                       >
                         <div class="text-xs font-semibold">{skill.name}</div>
