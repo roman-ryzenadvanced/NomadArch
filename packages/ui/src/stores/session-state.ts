@@ -171,6 +171,15 @@ function schedulePersist(instanceId: string) {
   persistTimers.set(instanceId, timer)
 }
 
+async function flushSessionPersistence(instanceId: string) {
+  const existing = persistTimers.get(instanceId)
+  if (existing) {
+    clearTimeout(existing)
+    persistTimers.delete(instanceId)
+  }
+  await persistSessionTasks(instanceId)
+}
+
 async function persistSessionTasks(instanceId: string) {
   try {
     const instanceSessions = sessions().get(instanceId)
@@ -439,6 +448,7 @@ export {
   pruneDraftPrompts,
   withSession,
   persistSessionTasks,
+  flushSessionPersistence,
   setSessionCompactionState,
   setSessionPendingPermission,
   setActiveSession,

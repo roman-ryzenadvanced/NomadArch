@@ -45,6 +45,7 @@ import {
   clearActiveParentSession,
   createSession,
   fetchSessions,
+  flushSessionPersistence,
   updateSessionAgent,
   updateSessionModel,
 } from "./stores/sessions"
@@ -243,6 +244,12 @@ const App: Component = () => {
 
     if (!parentSession || parentSession.parentId !== null) {
       return
+    }
+
+    try {
+      await flushSessionPersistence(instanceId)
+    } catch (error) {
+      log.error("Failed to flush session persistence before closing", error)
     }
 
     clearActiveParentSession(instanceId)
