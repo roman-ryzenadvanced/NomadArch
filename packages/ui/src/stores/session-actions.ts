@@ -26,6 +26,7 @@ import { getUserScopedKey } from "../lib/user-storage"
 import { loadSkillDetails } from "./skills"
 import { serverApi } from "../lib/api-client"
 import { nativeSessionApi } from "../lib/lite-mode"
+import { ensureInstanceConfigLoaded, updateInstanceConfig, getInstanceConfig } from "./instance-config"
 import type { Session } from "../types/session"
 
 const log = getLogger("actions")
@@ -1284,6 +1285,37 @@ async function persistNativeMessages(
   }
 }
 
+async function persistSdkMessages(
+  instanceId: string,
+  sessionId: string,
+  messages: Array<{
+    id: string
+    role: "user" | "assistant" | "system" | "tool"
+    content?: string
+    createdAt?: number
+    updatedAt?: number
+  }>,
+): Promise<void> {
+  try {
+    await ensureInstanceConfigLoaded(instanceId)
+    const existing = getInstanceConfig(instanceId).sessionMessages ?? {}
+    const current = existing[sessionId] ?? []
+    const merged = [...current]
+    for (const message of messages) {
+      if (!merged.some((entry) => entry.id === message.id)) {
+        merged.push(message)
+      }
+    }
+    merged.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    const trimmed = merged.length > 200 ? merged.slice(-200) : merged
+    await updateInstanceConfig(instanceId, (draft) => {
+      draft.sessionMessages = { ...(draft.sessionMessages ?? {}), [sessionId]: trimmed }
+    })
+  } catch (error) {
+    log.warn("Failed to persist SDK messages", { instanceId, sessionId, error })
+  }
+}
+
 async function sendMessage(
   instanceId: string,
   sessionId: string,
@@ -1296,6 +1328,7 @@ async function sendMessage(
     throw new Error("Instance not ready")
   }
   const isNative = instance.binaryPath === "__nomadarch_native__"
+  const isSdk = !isNative
 
   const instanceSessions = sessions().get(instanceId)
   const session = instanceSessions?.get(sessionId)
@@ -1572,6 +1605,24 @@ async function sendMessage(
       if (isNative) {
         const completedAt = Date.now()
         await persistNativeMessages(instanceId, sessionId, [
+          {
+            id: messageId,
+            role: "user",
+            content: resolvedPrompt,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: assistantMessageId,
+            role: "assistant",
+            content: assistantText,
+            createdAt: now,
+            updatedAt: completedAt,
+          },
+        ])
+      } else if (isSdk) {
+        const completedAt = Date.now()
+        await persistSdkMessages(instanceId, sessionId, [
           {
             id: messageId,
             role: "user",

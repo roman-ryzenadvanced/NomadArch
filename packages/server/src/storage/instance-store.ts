@@ -8,6 +8,7 @@ const DEFAULT_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
   sessionTasks: {},
+  sessionMessages: {},
 }
 
 export class InstanceStore {

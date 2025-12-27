@@ -26,6 +26,20 @@ const InstanceDataSchema = z.object({
   messageHistory: z.array(z.string()).default([]),
   agentModelSelections: z.record(z.string(), ModelPreferenceSchema).default({}),
   sessionTasks: z.record(z.string(), z.array(TaskSchema)).optional(),
+  sessionMessages: z
+    .record(
+      z.string(),
+      z.array(
+        z.object({
+          id: z.string(),
+          role: z.enum(["user", "assistant", "system", "tool"]),
+          content: z.string().optional(),
+          createdAt: z.number().optional(),
+          updatedAt: z.number().optional(),
+        }),
+      ),
+    )
+    .optional(),
   sessionSkills: z
     .record(
       z.string(),
@@ -47,6 +61,7 @@ const EMPTY_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
   sessionTasks: {},
+  sessionMessages: {},
   sessionSkills: {},
   customAgents: [],
 }

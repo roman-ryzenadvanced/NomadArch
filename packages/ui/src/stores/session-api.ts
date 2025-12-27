@@ -486,26 +486,45 @@ async function fetchSessions(instanceId: string): Promise<void> {
       })
     }
 
-    if (isNative) {
-      const updates: Promise<unknown>[] = []
-      for (const [parentId, tasks] of Object.entries(sessionTasks)) {
-        if (!Array.isArray(tasks)) continue
-        for (const task of tasks as Array<{ taskSessionId?: string }>) {
-          const childId = task?.taskSessionId
-          if (!childId) continue
-          const childSession = sessionMap.get(childId)
-          if (!childSession) continue
-          if (childSession.parentId === parentId) continue
-          sessionMap.set(childId, {
-            ...childSession,
-            parentId,
-          })
+    const updates: Promise<unknown>[] = []
+    for (const [parentId, tasks] of Object.entries(sessionTasks)) {
+      if (!Array.isArray(tasks)) continue
+      for (const task of tasks as Array<{ taskSessionId?: string }>) {
+        const childId = task?.taskSessionId
+        if (!childId) continue
+        const childSession = sessionMap.get(childId)
+        if (!childSession) continue
+        if (childSession.parentId === parentId) continue
+        sessionMap.set(childId, {
+          ...childSession,
+          parentId,
+        })
+        if (isNative) {
           updates.push(nativeSessionApi.updateSession(instanceId, childId, { parentId }).catch(() => undefined))
         }
       }
-      if (updates.length > 0) {
-        await Promise.allSettled(updates)
-      }
+    }
+    if (updates.length > 0) {
+      await Promise.allSettled(updates)
+    }
+
+    for (const [sessionId, tasks] of Object.entries(sessionTasks)) {
+      if (sessionMap.has(sessionId)) continue
+      if (!Array.isArray(tasks) || tasks.length === 0) continue
+      const existingSession = existingSessions?.get(sessionId)
+      sessionMap.set(sessionId, {
+        id: sessionId,
+        instanceId,
+        title: existingSession?.title ?? "Untitled",
+        parentId: existingSession?.parentId ?? null,
+        agent: existingSession?.agent ?? "",
+        model: existingSession?.model ?? { providerId: "", modelId: "" },
+        skills: existingSession?.skills ?? [],
+        version: existingSession?.version ?? "0",
+        time: existingSession?.time ?? { created: Date.now(), updated: Date.now() },
+        revert: existingSession?.revert,
+        tasks: tasks as any[],
+      })
     }
 
     const validSessionIds = new Set(sessionMap.keys())
@@ -1067,6 +1086,45 @@ async function loadMessages(instanceId: string, sessionId: string, force = false
       }
       apiMessages = response.data || []
       apiMessagesInfo = (response as any).info || {} // Assuming 'info' might be on the response object itself for some cases
+    }
+
+    if (!isNative) {
+      await ensureInstanceConfigLoaded(instanceId)
+      const cachedMessages = getInstanceConfig(instanceId).sessionMessages?.[sessionId] ?? []
+      if (cachedMessages.length > 0) {
+        const existingIds = new Set<string>()
+        for (const apiMessage of apiMessages) {
+          const info = apiMessage.info || apiMessage
+          if (info?.id) {
+            existingIds.add(info.id)
+          }
+        }
+        for (const cached of cachedMessages) {
+          if (!cached?.id || existingIds.has(cached.id)) continue
+          apiMessages.push({
+            id: cached.id,
+            role: cached.role,
+            content: cached.content,
+            createdAt: cached.createdAt,
+            info: {
+              id: cached.id,
+              role: cached.role,
+              time: { created: cached.createdAt ?? Date.now() },
+            },
+            parts: cached.content
+              ? [{ id: `part-${cached.id}`, type: "text", text: cached.content }]
+              : [],
+          })
+          existingIds.add(cached.id)
+        }
+        apiMessages.sort((a, b) => {
+          const aInfo = a.info || a
+          const bInfo = b.info || b
+          const aTime = aInfo.time?.created ?? aInfo.createdAt ?? 0
+          const bTime = bInfo.time?.created ?? bInfo.createdAt ?? 0
+          return aTime - bTime
+        })
+      }
     }
 
     const messagesInfo = new Map<string, any>()

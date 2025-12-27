@@ -192,6 +192,16 @@ export interface InstanceData {
   agentModelSelections: AgentModelSelection
   sessionTasks?: SessionTasks // Multi-task chat support: tasks per session
   sessionSkills?: Record<string, SkillSelection[]> // Selected skills per session
+  sessionMessages?: Record<
+    string,
+    Array<{
+      id: string
+      role: "user" | "assistant" | "system" | "tool"
+      content?: string
+      createdAt?: number
+      updatedAt?: number
+    }>
+  >
   customAgents?: Array<{
     name: string
     description?: string

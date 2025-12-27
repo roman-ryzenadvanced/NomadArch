@@ -10,6 +10,7 @@ const DEFAULT_INSTANCE_DATA: InstanceData = {
   agentModelSelections: {},
   sessionTasks: {},
   sessionSkills: {},
+  sessionMessages: {},
   customAgents: [],
 }
 
@@ -25,6 +26,7 @@ function cloneInstanceData(data?: InstanceData | null): InstanceData {
     agentModelSelections: { ...(source.agentModelSelections ?? {}) },
     sessionTasks: { ...(source.sessionTasks ?? {}) },
     sessionSkills: { ...(source.sessionSkills ?? {}) },
+    sessionMessages: { ...(source.sessionMessages ?? {}) },
     customAgents: Array.isArray(source.customAgents) ? [...source.customAgents] : [],
   }
 }

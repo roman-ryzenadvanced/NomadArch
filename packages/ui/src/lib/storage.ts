@@ -11,6 +11,7 @@ const DEFAULT_INSTANCE_DATA: InstanceData = {
   messageHistory: [],
   agentModelSelections: {},
   sessionTasks: {},
+  sessionMessages: {},
 }
 
 function isDeepEqual(a: unknown, b: unknown): boolean {
@@ -157,11 +158,13 @@ export class ServerStorage {
     const messageHistory = Array.isArray(source.messageHistory) ? [...source.messageHistory] : []
     const agentModelSelections = { ...(source.agentModelSelections ?? {}) }
     const sessionTasks = { ...(source.sessionTasks ?? {}) }
+    const sessionMessages = { ...(source.sessionMessages ?? {}) }
     return {
       ...source,
       messageHistory,
       agentModelSelections,
       sessionTasks,
+      sessionMessages,
     }
   }
 
