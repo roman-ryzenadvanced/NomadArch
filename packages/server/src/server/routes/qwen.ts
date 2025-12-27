@@ -23,6 +23,8 @@ function normalizeQwenModel(model?: string): string {
   const raw = (model || "").trim()
   if (!raw) return "coder-model"
   const lower = raw.toLowerCase()
+  if (lower.startsWith("qwen-")) return lower
+  if (lower.includes("qwen")) return lower
   if (lower === "vision-model" || lower.includes("vision")) return "vision-model"
   if (lower === "coder-model") return "coder-model"
   if (lower.includes("coder")) return "coder-model"

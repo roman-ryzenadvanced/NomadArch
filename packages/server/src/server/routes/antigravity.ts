@@ -1,3 +1,5 @@
+import { createHash, randomBytes, randomUUID } from "crypto"
+import { createServer } from "http"
 import { FastifyInstance } from "fastify"
 import { AntigravityClient, type ChatRequest, getDefaultAntigravityConfig, type ChatMessage } from "../../integrations/antigravity"
 import { Logger } from "../../logger"
@@ -11,29 +13,202 @@ interface AntigravityRouteDeps {
 // Maximum number of tool execution loops
 const MAX_TOOL_LOOPS = 10
 
-// Google OAuth Device Flow configuration
-// Using the same client ID as gcloud CLI / Cloud SDK
+// Google OAuth Authorization Code + PKCE configuration (Antigravity-compatible)
 const GOOGLE_OAUTH_CONFIG = {
-    clientId: "764086051850-6qr4p6gpi6hn506pt8ejuq83di341hur.apps.googleusercontent.com",
-    clientSecret: "d-FL95Q19q7MQmFpd7hHD0Ty", // Public client secret for device flow
-    deviceAuthEndpoint: "https://oauth2.googleapis.com/device/code",
+    clientId: process.env.ANTIGRAVITY_GOOGLE_CLIENT_ID || "REDACTED_GOOGLE_CLIENT_ID",
+    clientSecret: process.env.ANTIGRAVITY_GOOGLE_CLIENT_SECRET || "REDACTED_GOOGLE_CLIENT_SECRET",
+    redirectUri: process.env.ANTIGRAVITY_GOOGLE_REDIRECT_URI || "http://localhost:51121/oauth-callback",
+    authEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenEndpoint: "https://oauth2.googleapis.com/token",
     scopes: [
-        "openid",
-        "email",
-        "profile",
-        "https://www.googleapis.com/auth/cloud-platform"
-    ]
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/cclog",
+        "https://www.googleapis.com/auth/experimentsandconfigs",
+    ],
 }
 
-// Active device auth sessions (in-memory, per-server instance)
-const deviceAuthSessions = new Map<string, {
-    deviceCode: string
-    userCode: string
-    verificationUrl: string
+const AUTH_SESSION_TTL_MS = 10 * 60 * 1000
+const DEFAULT_POLL_INTERVAL_SEC = 5
+const callbackUrl = new URL(GOOGLE_OAUTH_CONFIG.redirectUri)
+const callbackPath = callbackUrl.pathname || "/oauth-callback"
+const callbackPort = Number(callbackUrl.port || "0") || (callbackUrl.protocol === "https:" ? 443 : 80)
+
+type OAuthSession = {
+    verifier: string
+    createdAt: number
     expiresAt: number
-    interval: number
-}>()
+    token?: {
+        accessToken: string
+        refreshToken?: string
+        expiresIn: number
+        tokenType?: string
+        scope?: string
+    }
+    error?: string
+}
+
+// Active OAuth sessions (in-memory, per-server instance)
+const oauthSessions = new Map<string, OAuthSession>()
+let oauthCallbackServer: ReturnType<typeof createServer> | null = null
+
+function base64UrlEncode(value: Buffer): string {
+    return value
+        .toString("base64")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/g, "")
+}
+
+function createCodeVerifier(): string {
+    return base64UrlEncode(randomBytes(32))
+}
+
+function createCodeChallenge(verifier: string): string {
+    const digest = createHash("sha256").update(verifier).digest()
+    return base64UrlEncode(digest)
+}
+
+function getAccessTokenFromHeader(authorization: string | undefined): string | null {
+    if (!authorization) return null
+    const [type, token] = authorization.split(" ")
+    if (!type || type.toLowerCase() !== "bearer" || !token) return null
+    return token.trim()
+}
+
+function getProjectIdFromHeader(value: string | string[] | undefined): string | undefined {
+    if (typeof value === "string" && value.trim()) return value.trim()
+    if (Array.isArray(value)) {
+        const entry = value.find((item) => typeof item === "string" && item.trim())
+        if (entry) return entry.trim()
+    }
+    return undefined
+}
+
+async function exchangeAuthorizationCode(code: string, verifier: string): Promise<{
+    accessToken: string
+    refreshToken?: string
+    expiresIn: number
+    tokenType?: string
+    scope?: string
+}> {
+    const params = new URLSearchParams({
+        client_id: GOOGLE_OAUTH_CONFIG.clientId,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: GOOGLE_OAUTH_CONFIG.redirectUri,
+        code_verifier: verifier,
+    })
+    if (GOOGLE_OAUTH_CONFIG.clientSecret) {
+        params.set("client_secret", GOOGLE_OAUTH_CONFIG.clientSecret)
+    }
+
+    const response = await fetch(GOOGLE_OAUTH_CONFIG.tokenEndpoint, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: params,
+    })
+
+    if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(errorText || `Token exchange failed (${response.status})`)
+    }
+
+    const data = await response.json() as any
+    return {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        expiresIn: data.expires_in,
+        tokenType: data.token_type,
+        scope: data.scope,
+    }
+}
+
+function ensureOAuthCallbackServer(logger: Logger): void {
+    if (oauthCallbackServer) return
+    oauthCallbackServer = createServer((req, res) => {
+        void (async () => {
+            try {
+                const url = new URL(req.url || "", GOOGLE_OAUTH_CONFIG.redirectUri)
+                if (url.pathname !== callbackPath) {
+                    res.writeHead(404)
+                    res.end()
+                    return
+                }
+
+                const state = url.searchParams.get("state")
+                const code = url.searchParams.get("code")
+                const error = url.searchParams.get("error")
+
+                if (!state) {
+                    res.writeHead(400, { "Content-Type": "text/plain" })
+                    res.end("Missing OAuth state.")
+                    return
+                }
+
+                const session = oauthSessions.get(state)
+                if (!session) {
+                    res.writeHead(404, { "Content-Type": "text/plain" })
+                    res.end("OAuth session not found or expired.")
+                    return
+                }
+
+                if (error) {
+                    session.error = error
+                    res.writeHead(200, { "Content-Type": "text/html" })
+                    res.end("<h2>Sign-in cancelled.</h2><p>You can close this window.</p>")
+                    return
+                }
+
+                if (!code) {
+                    session.error = "Missing authorization code."
+                    res.writeHead(400, { "Content-Type": "text/plain" })
+                    res.end("Missing authorization code.")
+                    return
+                }
+
+                try {
+                    const token = await exchangeAuthorizationCode(code, session.verifier)
+                    session.token = token
+                    session.error = undefined
+
+                    res.writeHead(200, { "Content-Type": "text/html" })
+                    res.end("<h2>Sign-in complete.</h2><p>You can close this window and return to the app.</p>")
+                } catch (err) {
+                    const message = err instanceof Error ? err.message : "OAuth callback failed."
+                    session.error = message
+                    res.writeHead(500, { "Content-Type": "text/plain" })
+                    res.end(message)
+                }
+            } catch (err) {
+                const message = err instanceof Error ? err.message : "OAuth callback failed."
+                res.writeHead(500, { "Content-Type": "text/plain" })
+                res.end(message)
+            }
+        })()
+    })
+
+    oauthCallbackServer.on("error", (err) => {
+        logger.error({ err, port: callbackPort }, "Antigravity OAuth callback server failed to start")
+        oauthCallbackServer = null
+    })
+
+    oauthCallbackServer.listen(callbackPort, "127.0.0.1", () => {
+        logger.info({ port: callbackPort, path: callbackPath }, "Antigravity OAuth callback server listening")
+    })
+}
+
+function cleanupExpiredSessions(): void {
+    const now = Date.now()
+    for (const [id, session] of oauthSessions) {
+        if (session.expiresAt <= now) {
+            oauthSessions.delete(id)
+        }
+    }
+}
 
 export async function registerAntigravityRoutes(
     app: FastifyInstance,
@@ -47,7 +222,8 @@ export async function registerAntigravityRoutes(
     // List available Antigravity models
     app.get('/api/antigravity/models', async (request, reply) => {
         try {
-            const models = await client.getModels()
+            const accessToken = getAccessTokenFromHeader(request.headers.authorization)
+            const models = await client.getModels(accessToken ?? undefined)
 
             return {
                 models: models.map(m => ({
@@ -70,7 +246,8 @@ export async function registerAntigravityRoutes(
     // Check authentication status
     app.get('/api/antigravity/auth-status', async (request, reply) => {
         try {
-            const authenticated = client.isAuthenticated()
+            const accessToken = getAccessTokenFromHeader(request.headers.authorization)
+            const authenticated = client.isAuthenticated(accessToken ?? undefined)
             return { authenticated }
         } catch (error) {
             logger.error({ error }, "Antigravity auth status check failed")
@@ -81,8 +258,10 @@ export async function registerAntigravityRoutes(
     // Test connection
     app.get('/api/antigravity/test', async (request, reply) => {
         try {
-            const connected = await client.testConnection()
-            return { connected }
+            const accessToken = getAccessTokenFromHeader(request.headers.authorization)
+            const projectId = getProjectIdFromHeader(request.headers["x-antigravity-project"])
+            const result = await client.testConnection(accessToken ?? undefined, projectId)
+            return result
         } catch (error) {
             logger.error({ error }, "Antigravity connection test failed")
             return reply.status(500).send({ error: "Connection test failed" })
@@ -90,80 +269,54 @@ export async function registerAntigravityRoutes(
     })
 
     // ==========================================
-    // Google Device Authorization Flow Endpoints
+    // Google OAuth Authorization Flow (PKCE)
     // ==========================================
 
-    // Step 1: Start device authorization - returns user_code and verification URL
+    // Step 1: Start OAuth authorization - returns auth URL
     app.post('/api/antigravity/device-auth/start', async (request, reply) => {
         try {
-            logger.info("Starting Google Device Authorization flow for Antigravity")
+            logger.info("Starting Google OAuth flow for Antigravity")
+            ensureOAuthCallbackServer(logger)
 
-            const response = await fetch(GOOGLE_OAUTH_CONFIG.deviceAuthEndpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded'
-                },
-                body: new URLSearchParams({
-                    client_id: GOOGLE_OAUTH_CONFIG.clientId,
-                    scope: GOOGLE_OAUTH_CONFIG.scopes.join(' ')
-                })
+            const sessionId = randomUUID()
+            const verifier = createCodeVerifier()
+            const challenge = createCodeChallenge(verifier)
+
+            const authUrl = new URL(GOOGLE_OAUTH_CONFIG.authEndpoint)
+            authUrl.searchParams.set("client_id", GOOGLE_OAUTH_CONFIG.clientId)
+            authUrl.searchParams.set("response_type", "code")
+            authUrl.searchParams.set("redirect_uri", GOOGLE_OAUTH_CONFIG.redirectUri)
+            authUrl.searchParams.set("scope", GOOGLE_OAUTH_CONFIG.scopes.join(" "))
+            authUrl.searchParams.set("code_challenge", challenge)
+            authUrl.searchParams.set("code_challenge_method", "S256")
+            authUrl.searchParams.set("state", sessionId)
+            authUrl.searchParams.set("access_type", "offline")
+            authUrl.searchParams.set("prompt", "consent")
+
+            oauthSessions.set(sessionId, {
+                verifier,
+                createdAt: Date.now(),
+                expiresAt: Date.now() + AUTH_SESSION_TTL_MS,
             })
-
-            if (!response.ok) {
-                const errorText = await response.text()
-                logger.error({ error: errorText, status: response.status }, "Device auth request failed")
-                return reply.status(500).send({
-                    error: `Device authorization failed: ${response.status}`,
-                    details: errorText
-                })
-            }
-
-            const data = await response.json() as {
-                device_code: string
-                user_code: string
-                verification_url: string
-                expires_in: number
-                interval: number
-            }
-
-            // Generate a session ID for tracking this auth flow
-            const sessionId = crypto.randomUUID()
-
-            // Store the session
-            deviceAuthSessions.set(sessionId, {
-                deviceCode: data.device_code,
-                userCode: data.user_code,
-                verificationUrl: data.verification_url,
-                expiresAt: Date.now() + (data.expires_in * 1000),
-                interval: data.interval
-            })
-
-            // Clean up expired sessions
-            for (const [id, session] of deviceAuthSessions) {
-                if (session.expiresAt < Date.now()) {
-                    deviceAuthSessions.delete(id)
-                }
-            }
-
-            logger.info({ sessionId, userCode: data.user_code, verificationUrl: data.verification_url }, "Device auth session created")
+            cleanupExpiredSessions()
 
             return {
                 sessionId,
-                userCode: data.user_code,
-                verificationUrl: data.verification_url,
-                expiresIn: data.expires_in,
-                interval: data.interval
+                userCode: "",
+                verificationUrl: authUrl.toString(),
+                expiresIn: Math.floor(AUTH_SESSION_TTL_MS / 1000),
+                interval: DEFAULT_POLL_INTERVAL_SEC,
             }
         } catch (error: any) {
-            logger.error({ error: error.message, stack: error.stack }, "Failed to start device authorization")
+            logger.error({ error: error.message, stack: error.stack }, "Failed to start OAuth authorization")
             return reply.status(500).send({
-                error: "Failed to start device authorization",
-                details: error.message
+                error: "Failed to start authentication",
+                details: error.message,
             })
         }
     })
 
-    // Step 2: Poll for token (called by client after user enters code)
+    // Step 2: Poll for token (called by client after browser sign-in)
     app.post('/api/antigravity/device-auth/poll', async (request, reply) => {
         try {
             const { sessionId } = request.body as { sessionId: string }
@@ -172,68 +325,36 @@ export async function registerAntigravityRoutes(
                 return reply.status(400).send({ error: "Missing sessionId" })
             }
 
-            const session = deviceAuthSessions.get(sessionId)
+            cleanupExpiredSessions()
+            const session = oauthSessions.get(sessionId)
             if (!session) {
                 return reply.status(404).send({ error: "Session not found or expired" })
             }
 
             if (session.expiresAt < Date.now()) {
-                deviceAuthSessions.delete(sessionId)
+                oauthSessions.delete(sessionId)
                 return reply.status(410).send({ error: "Session expired" })
             }
 
-            // Poll Google's token endpoint
-            const response = await fetch(GOOGLE_OAUTH_CONFIG.tokenEndpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded'
-                },
-                body: new URLSearchParams({
-                    client_id: GOOGLE_OAUTH_CONFIG.clientId,
-                    client_secret: GOOGLE_OAUTH_CONFIG.clientSecret,
-                    device_code: session.deviceCode,
-                    grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
-                })
-            })
-
-            const data = await response.json() as any
-
-            if (data.error) {
-                // Still waiting for user
-                if (data.error === 'authorization_pending') {
-                    return { status: 'pending', interval: session.interval }
-                }
-                // Slow down polling
-                if (data.error === 'slow_down') {
-                    session.interval = Math.min(session.interval + 5, 60)
-                    return { status: 'pending', interval: session.interval }
-                }
-                // User denied or other error
-                if (data.error === 'access_denied') {
-                    deviceAuthSessions.delete(sessionId)
-                    return { status: 'denied' }
-                }
-                if (data.error === 'expired_token') {
-                    deviceAuthSessions.delete(sessionId)
-                    return { status: 'expired' }
-                }
-
-                logger.error({ error: data.error }, "Token poll error")
-                return { status: 'error', error: data.error }
+            if (session.error) {
+                oauthSessions.delete(sessionId)
+                return { status: "error", error: session.error }
             }
 
-            // Success! We have tokens
-            deviceAuthSessions.delete(sessionId)
+            if (!session.token) {
+                return { status: "pending", interval: DEFAULT_POLL_INTERVAL_SEC }
+            }
 
-            logger.info("Device authorization successful")
+            const token = session.token
+            oauthSessions.delete(sessionId)
 
             return {
-                status: 'success',
-                accessToken: data.access_token,
-                refreshToken: data.refresh_token,
-                expiresIn: data.expires_in,
-                tokenType: data.token_type,
-                scope: data.scope
+                status: "success",
+                accessToken: token.accessToken,
+                refreshToken: token.refreshToken,
+                expiresIn: token.expiresIn,
+                tokenType: token.tokenType,
+                scope: token.scope,
             }
         } catch (error) {
             logger.error({ error }, "Failed to poll for token")
@@ -250,17 +371,21 @@ export async function registerAntigravityRoutes(
                 return reply.status(400).send({ error: "Missing refreshToken" })
             }
 
+            const params = new URLSearchParams({
+                client_id: GOOGLE_OAUTH_CONFIG.clientId,
+                refresh_token: refreshToken,
+                grant_type: "refresh_token",
+            })
+            if (GOOGLE_OAUTH_CONFIG.clientSecret) {
+                params.set("client_secret", GOOGLE_OAUTH_CONFIG.clientSecret)
+            }
+
             const response = await fetch(GOOGLE_OAUTH_CONFIG.tokenEndpoint, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded'
                 },
-                body: new URLSearchParams({
-                    client_id: GOOGLE_OAUTH_CONFIG.clientId,
-                    client_secret: GOOGLE_OAUTH_CONFIG.clientSecret,
-                    refresh_token: refreshToken,
-                    grant_type: 'refresh_token'
-                })
+                body: params
             })
 
             if (!response.ok) {
@@ -289,6 +414,8 @@ export async function registerAntigravityRoutes(
                 workspacePath?: string
                 enableTools?: boolean
             }
+            const accessToken = getAccessTokenFromHeader(request.headers.authorization)
+            const projectId = getProjectIdFromHeader(request.headers["x-antigravity-project"])
 
             // Extract workspace path for tool execution
             const workspacePath = chatRequest.workspacePath || process.cwd()
@@ -313,6 +440,8 @@ export async function registerAntigravityRoutes(
                     await streamWithToolLoop(
                         client,
                         chatRequest,
+                        accessToken ?? undefined,
+                        projectId,
                         workspacePath,
                         enableTools,
                         reply.raw,
@@ -329,6 +458,8 @@ export async function registerAntigravityRoutes(
                 const response = await chatWithToolLoop(
                     client,
                     chatRequest,
+                    accessToken ?? undefined,
+                    projectId,
                     workspacePath,
                     enableTools,
                     logger
@@ -341,7 +472,7 @@ export async function registerAntigravityRoutes(
         }
     })
 
-    logger.info("Antigravity routes registered with Google Device Auth flow!")
+    logger.info("Antigravity routes registered with Google OAuth flow!")
 }
 
 /**
@@ -350,6 +481,8 @@ export async function registerAntigravityRoutes(
 async function streamWithToolLoop(
     client: AntigravityClient,
     request: ChatRequest,
+    accessToken: string | undefined,
+    projectId: string | undefined,
     workspacePath: string,
     enableTools: boolean,
     rawResponse: any,
@@ -390,7 +523,7 @@ async function streamWithToolLoop(
         let textContent = ""
 
         // Stream response
-        for await (const chunk of client.chatStream({ ...requestWithTools, messages })) {
+        for await (const chunk of client.chatStream({ ...requestWithTools, messages }, accessToken, projectId)) {
             // Write chunk to client
             rawResponse.write(`data: ${JSON.stringify(chunk)}\n\n`)
 
@@ -491,6 +624,8 @@ async function streamWithToolLoop(
 async function chatWithToolLoop(
     client: AntigravityClient,
     request: ChatRequest,
+    accessToken: string | undefined,
+    projectId: string | undefined,
     workspacePath: string,
     enableTools: boolean,
     logger: Logger
@@ -509,7 +644,7 @@ async function chatWithToolLoop(
     while (loopCount < MAX_TOOL_LOOPS) {
         loopCount++
 
-        const response = await client.chat({ ...requestWithTools, messages, stream: false })
+        const response = await client.chat({ ...requestWithTools, messages, stream: false }, accessToken, projectId)
         lastResponse = response
 
         const choice = response.choices[0]

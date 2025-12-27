@@ -36,6 +36,7 @@ import {
   getSessionInfo,
   sessions,
   setActiveSession,
+  setActiveParentSession,
   executeCustomCommand,
   sendMessage,
   runShellCommand,

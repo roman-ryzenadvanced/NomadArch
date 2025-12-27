@@ -11,6 +11,7 @@
  * Uses Google OAuth credentials stored via the Antigravity OAuth flow
  */
 
+import { randomUUID } from "crypto"
 import { z } from "zod"
 
 // Configuration schema for Antigravity
@@ -18,9 +19,9 @@ export const AntigravityConfigSchema = z.object({
     enabled: z.boolean().default(true),
     // Multiple endpoints for automatic fallback (daily → autopush → prod)
     endpoints: z.array(z.string()).default([
-        "https://daily.antigravity.dev/v1beta",
-        "https://autopush.antigravity.dev/v1beta",
-        "https://antigravity.dev/v1beta"
+        "https://daily-cloudcode-pa.sandbox.googleapis.com",
+        "https://autopush-cloudcode-pa.sandbox.googleapis.com",
+        "https://cloudcode-pa.googleapis.com"
     ]),
     apiKey: z.string().optional()
 })
@@ -217,6 +218,31 @@ export const ANTIGRAVITY_MODELS: AntigravityModel[] = [
 
 // Token storage key for Antigravity OAuth
 const ANTIGRAVITY_TOKEN_KEY = "antigravity_oauth_token"
+const ANTIGRAVITY_HEADERS = {
+    "User-Agent": "antigravity/1.11.5 windows/amd64",
+    "X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1",
+    "Client-Metadata": "{\"ideType\":\"IDE_UNSPECIFIED\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}",
+} as const
+const LOAD_ASSIST_HEADERS = {
+    "User-Agent": "google-api-nodejs-client/9.15.1",
+    "X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1",
+    "Client-Metadata": ANTIGRAVITY_HEADERS["Client-Metadata"],
+} as const
+
+const DEFAULT_PROJECT_ID = process.env.ANTIGRAVITY_PROJECT_ID || "rising-fact-p41fc"
+const LOAD_ASSIST_METADATA = {
+    ideType: "IDE_UNSPECIFIED",
+    platform: "PLATFORM_UNSPECIFIED",
+    pluginType: "GEMINI"
+} as const
+const LOAD_ENDPOINTS = [
+    "https://cloudcode-pa.googleapis.com",
+    "https://daily-cloudcode-pa.sandbox.googleapis.com",
+    "https://autopush-cloudcode-pa.sandbox.googleapis.com"
+] as const
+
+const STREAM_ACTION = "streamGenerateContent"
+const GENERATE_ACTION = "generateContent"
 
 export interface AntigravityToken {
     access_token: string
@@ -226,11 +252,55 @@ export interface AntigravityToken {
     project_id?: string
 }
 
+function generateSyntheticProjectId(): string {
+    const adjectives = ["useful", "bright", "swift", "calm", "bold"]
+    const nouns = ["fuze", "wave", "spark", "flow", "core"]
+    const adj = adjectives[Math.floor(Math.random() * adjectives.length)]
+    const noun = nouns[Math.floor(Math.random() * nouns.length)]
+    const random = randomUUID().slice(0, 5).toLowerCase()
+    return `${adj}-${noun}-${random}`
+}
+
+function collectSystemInstruction(messages: ChatMessage[]): string | undefined {
+    const systemParts: string[] = []
+    for (const message of messages) {
+        if (message.role === "system" && typeof message.content === "string") {
+            systemParts.push(message.content)
+        }
+    }
+    const combined = systemParts.join("\n\n").trim()
+    return combined.length > 0 ? combined : undefined
+}
+
+function buildContents(messages: ChatMessage[]): Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> {
+    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = []
+    for (const message of messages) {
+        if (!message.content) continue
+        if (message.role === "system") continue
+        const role = message.role === "assistant" ? "model" : "user"
+        const prefix = message.role === "tool" ? "Tool result:\n" : ""
+        contents.push({
+            role,
+            parts: [{ text: `${prefix}${message.content}` }]
+        })
+    }
+    return contents
+}
+
+function extractTextFromResponse(payload: any): string {
+    const candidates = payload?.candidates
+    if (!Array.isArray(candidates) || candidates.length === 0) return ""
+    const parts = candidates[0]?.content?.parts
+    if (!Array.isArray(parts)) return ""
+    return parts.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("")
+}
+
 export class AntigravityClient {
     private config: AntigravityConfig
     private currentEndpointIndex: number = 0
     private modelsCache: AntigravityModel[] | null = null
     private modelsCacheTime: number = 0
+    private projectIdCache: string | null = null
     private readonly CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 
     constructor(config?: Partial<AntigravityConfig>) {
@@ -280,10 +350,17 @@ export class AntigravityClient {
     /**
      * Get authorization headers for API requests
      */
-    private getAuthHeaders(): Record<string, string> {
+    private getAuthHeaders(accessToken?: string): Record<string, string> {
         const headers: Record<string, string> = {
             "Content-Type": "application/json",
-            "User-Agent": "NomadArch/1.0"
+            "User-Agent": ANTIGRAVITY_HEADERS["User-Agent"],
+            "X-Goog-Api-Client": ANTIGRAVITY_HEADERS["X-Goog-Api-Client"],
+            "Client-Metadata": ANTIGRAVITY_HEADERS["Client-Metadata"],
+        }
+
+        if (accessToken) {
+            headers["Authorization"] = `Bearer ${accessToken}`
+            return headers
         }
 
         // Try OAuth token first
@@ -297,152 +374,129 @@ export class AntigravityClient {
         return headers
     }
 
+    private getLoadHeaders(accessToken: string): Record<string, string> {
+        return {
+            "Content-Type": "application/json",
+            "User-Agent": LOAD_ASSIST_HEADERS["User-Agent"],
+            "X-Goog-Api-Client": LOAD_ASSIST_HEADERS["X-Goog-Api-Client"],
+            "Client-Metadata": LOAD_ASSIST_HEADERS["Client-Metadata"],
+            Authorization: `Bearer ${accessToken}`,
+        }
+    }
+
     /**
      * Check if the client is authenticated
      */
-    isAuthenticated(): boolean {
+    isAuthenticated(accessToken?: string): boolean {
+        if (accessToken) return true
         const token = this.getStoredToken()
         return this.isTokenValid(token) || Boolean(this.config.apiKey)
     }
 
-    /**
-     * Get available Antigravity models
-     */
-    async getModels(): Promise<AntigravityModel[]> {
-        // Return cached models if still valid
-        const now = Date.now()
-        if (this.modelsCache && (now - this.modelsCacheTime) < this.CACHE_TTL_MS) {
-            return this.modelsCache
+    private async resolveProjectId(accessToken: string | undefined, projectIdOverride?: string): Promise<string> {
+        const requestedProjectId = projectIdOverride?.trim()
+        if (this.projectIdCache && !requestedProjectId) return this.projectIdCache
+        if (!accessToken) {
+            const fallback = requestedProjectId || generateSyntheticProjectId()
+            if (requestedProjectId) {
+                this.projectIdCache = requestedProjectId
+            }
+            return fallback
         }
 
-        // If authenticated, return full model list
-        if (this.isAuthenticated()) {
-            this.modelsCache = ANTIGRAVITY_MODELS
-            this.modelsCacheTime = now
-            return ANTIGRAVITY_MODELS
-        }
-
-        // Not authenticated - return empty list
-        return []
-    }
-
-    /**
-     * Test connection to Antigravity API
-     */
-    async testConnection(): Promise<boolean> {
-        if (!this.isAuthenticated()) {
-            return false
-        }
-
-        try {
-            // Try a simple models list request to verify connectivity
-            const response = await fetch(`${this.getEndpoint()}/models`, {
-                headers: this.getAuthHeaders(),
-                signal: AbortSignal.timeout(10000)
-            })
-            return response.ok
-        } catch (error) {
-            console.warn("Antigravity connection test failed:", error)
-            // Try next endpoint
-            this.rotateEndpoint()
-            return false
-        }
-    }
-
-    /**
-     * Chat completion (streaming) with automatic endpoint fallback
-     */
-    async *chatStream(request: ChatRequest): AsyncGenerator<ChatChunk> {
-        if (!this.isAuthenticated()) {
-            throw new Error("Antigravity: Not authenticated. Please sign in with Google OAuth.")
-        }
-
-        let lastError: Error | null = null
-        const maxRetries = this.config.endpoints.length
-
-        for (let retry = 0; retry < maxRetries; retry++) {
-            try {
-                const endpoint = this.getEndpoint()
-                const response = await fetch(`${endpoint}/chat/completions`, {
-                    method: "POST",
-                    headers: this.getAuthHeaders(),
-                    body: JSON.stringify({
-                        ...request,
-                        stream: true
+        const loadEndpoints = Array.from(new Set([...LOAD_ENDPOINTS, ...this.config.endpoints]))
+        const tryLoad = async (metadata: Record<string, string>): Promise<string | null> => {
+            for (const endpoint of loadEndpoints) {
+                try {
+                    const response = await fetch(`${endpoint}/v1internal:loadCodeAssist`, {
+                        method: "POST",
+                        headers: this.getLoadHeaders(accessToken),
+                        body: JSON.stringify({ metadata }),
+                        signal: AbortSignal.timeout(10000),
                     })
-                })
-
-                if (!response.ok) {
-                    const errorText = await response.text()
-                    if (response.status === 401 || response.status === 403) {
-                        throw new Error(`Antigravity authentication failed: ${errorText}`)
+                    if (!response.ok) continue
+                    const data = await response.json() as any
+                    const projectId =
+                        data?.cloudaicompanionProject?.id ||
+                        data?.cloudaicompanionProject ||
+                        data?.projectId
+                    if (typeof projectId === "string" && projectId.length > 0) {
+                        return projectId
                     }
-                    // Try next endpoint for other errors
-                    this.rotateEndpoint()
-                    lastError = new Error(`Antigravity API error (${response.status}): ${errorText}`)
+                } catch {
                     continue
                 }
+            }
+            return null
+        }
 
-                if (!response.body) {
-                    throw new Error("Response body is missing")
+        let resolvedProjectId: string | null = null
+        const baseMetadata: Record<string, string> = { ...LOAD_ASSIST_METADATA }
+        if (requestedProjectId) {
+            baseMetadata.duetProject = requestedProjectId
+            resolvedProjectId = await tryLoad(baseMetadata)
+        } else {
+            resolvedProjectId = await tryLoad(baseMetadata)
+            if (!resolvedProjectId) {
+                const fallbackMetadata: Record<string, string> = {
+                    ...LOAD_ASSIST_METADATA,
+                    duetProject: DEFAULT_PROJECT_ID,
                 }
-
-                const reader = response.body.getReader()
-                const decoder = new TextDecoder()
-                let buffer = ""
-
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read()
-                        if (done) break
-
-                        buffer += decoder.decode(value, { stream: true })
-                        const lines = buffer.split("\n")
-                        buffer = lines.pop() || ""
-
-                        for (const line of lines) {
-                            const trimmed = line.trim()
-                            if (trimmed.startsWith("data: ")) {
-                                const data = trimmed.slice(6)
-                                if (data === "[DONE]") return
-
-                                try {
-                                    const parsed = JSON.parse(data)
-                                    yield parsed as ChatChunk
-
-                                    // Check for finish
-                                    if (parsed.choices?.[0]?.finish_reason) {
-                                        return
-                                    }
-                                } catch (e) {
-                                    // Skip invalid JSON
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    reader.releaseLock()
-                }
-                return // Success, exit retry loop
-            } catch (error) {
-                lastError = error instanceof Error ? error : new Error(String(error))
-                if (error instanceof Error && error.message.includes("authentication")) {
-                    throw error // Don't retry auth errors
-                }
-                this.rotateEndpoint()
+                resolvedProjectId = await tryLoad(fallbackMetadata)
             }
         }
 
-        throw lastError || new Error("Antigravity: All endpoints failed")
+        const fallbackProjectId = requestedProjectId || DEFAULT_PROJECT_ID
+        const finalProjectId = resolvedProjectId || fallbackProjectId
+        this.projectIdCache = finalProjectId
+        return finalProjectId
     }
 
-    /**
-     * Chat completion (non-streaming)
-     */
-    async chat(request: ChatRequest): Promise<ChatChunk> {
-        if (!this.isAuthenticated()) {
-            throw new Error("Antigravity: Not authenticated. Please sign in with Google OAuth.")
+    private resolveAccessToken(accessToken?: string): string | null {
+        if (accessToken) return accessToken
+        const token = this.getStoredToken()
+        if (token && this.isTokenValid(token)) {
+            return token.access_token
         }
+        if (this.config.apiKey) {
+            return this.config.apiKey
+        }
+        return null
+    }
+
+    private async requestGenerateContent(request: ChatRequest, accessToken?: string, projectIdOverride?: string): Promise<string> {
+        const authToken = this.resolveAccessToken(accessToken)
+        if (!authToken) {
+            throw new Error("Antigravity: Missing access token.")
+        }
+
+        const projectId = await this.resolveProjectId(authToken, projectIdOverride)
+        const systemInstruction = collectSystemInstruction(request.messages)
+        const contents = buildContents(request.messages)
+
+        const generationConfig: Record<string, unknown> = {}
+        if (typeof request.temperature === "number") {
+            generationConfig.temperature = request.temperature
+        }
+        if (typeof request.max_tokens === "number") {
+            generationConfig.maxOutputTokens = request.max_tokens
+        }
+
+        const requestPayload: Record<string, unknown> = { contents }
+        if (systemInstruction) {
+            requestPayload.systemInstruction = { parts: [{ text: systemInstruction }] }
+        }
+        if (Object.keys(generationConfig).length > 0) {
+            requestPayload.generationConfig = generationConfig
+        }
+
+        const body = JSON.stringify({
+            project: projectId,
+            model: request.model,
+            request: requestPayload,
+            userAgent: "antigravity",
+            requestId: `agent-${randomUUID()}`
+        })
 
         let lastError: Error | null = null
         const maxRetries = this.config.endpoints.length
@@ -450,13 +504,11 @@ export class AntigravityClient {
         for (let retry = 0; retry < maxRetries; retry++) {
             try {
                 const endpoint = this.getEndpoint()
-                const response = await fetch(`${endpoint}/chat/completions`, {
+                const response = await fetch(`${endpoint}/v1internal:${GENERATE_ACTION}`, {
                     method: "POST",
-                    headers: this.getAuthHeaders(),
-                    body: JSON.stringify({
-                        ...request,
-                        stream: false
-                    })
+                    headers: this.getAuthHeaders(authToken),
+                    body,
+                    signal: AbortSignal.timeout(120000)
                 })
 
                 if (!response.ok) {
@@ -469,7 +521,8 @@ export class AntigravityClient {
                     continue
                 }
 
-                return await response.json()
+                const data = await response.json()
+                return extractTextFromResponse(data)
             } catch (error) {
                 lastError = error instanceof Error ? error : new Error(String(error))
                 if (error instanceof Error && error.message.includes("authentication")) {
@@ -481,15 +534,142 @@ export class AntigravityClient {
 
         throw lastError || new Error("Antigravity: All endpoints failed")
     }
+
+    /**
+     * Get available Antigravity models
+     */
+    async getModels(accessToken?: string): Promise<AntigravityModel[]> {
+        if (!this.isAuthenticated(accessToken)) {
+            return []
+        }
+
+        // Return cached models if still valid
+        const now = Date.now()
+        if (this.modelsCache && (now - this.modelsCacheTime) < this.CACHE_TTL_MS) {
+            return this.modelsCache
+        }
+
+        // If authenticated, return full model list
+        this.modelsCache = ANTIGRAVITY_MODELS
+        this.modelsCacheTime = now
+        return ANTIGRAVITY_MODELS
+    }
+
+    /**
+     * Test connection to Antigravity API
+     */
+    async testConnection(accessToken?: string, projectIdOverride?: string): Promise<{ connected: boolean; error?: string; status?: number }> {
+        if (!this.isAuthenticated(accessToken)) {
+            return { connected: false, error: "Not authenticated" }
+        }
+
+        try {
+            const authToken = this.resolveAccessToken(accessToken)
+            if (!authToken) {
+                return { connected: false, error: "Not authenticated" }
+            }
+
+            const requestedProjectId = projectIdOverride?.trim()
+            const loadEndpoints = Array.from(new Set([...LOAD_ENDPOINTS, ...this.config.endpoints]))
+            let lastErrorText = ""
+            let lastStatus: number | undefined
+
+            const tryLoad = async (metadata: Record<string, string>): Promise<boolean> => {
+                for (const endpoint of loadEndpoints) {
+                    const response = await fetch(`${endpoint}/v1internal:loadCodeAssist`, {
+                        method: "POST",
+                        headers: this.getLoadHeaders(authToken),
+                        body: JSON.stringify({ metadata }),
+                        signal: AbortSignal.timeout(10000)
+                    })
+                    if (response.ok) {
+                        return true
+                    }
+                    lastStatus = response.status
+                    lastErrorText = await response.text().catch(() => "") || response.statusText
+                }
+                return false
+            }
+
+            const baseMetadata: Record<string, string> = { ...LOAD_ASSIST_METADATA }
+            if (requestedProjectId) {
+                baseMetadata.duetProject = requestedProjectId
+            }
+            let success = await tryLoad(baseMetadata)
+            if (!success && !requestedProjectId) {
+                const fallbackMetadata: Record<string, string> = {
+                    ...LOAD_ASSIST_METADATA,
+                    duetProject: DEFAULT_PROJECT_ID,
+                }
+                success = await tryLoad(fallbackMetadata)
+            }
+            if (success) {
+                return { connected: true }
+            }
+            return {
+                connected: false,
+                status: lastStatus,
+                error: lastErrorText || "Connection test failed"
+            }
+        } catch (error) {
+            console.warn("Antigravity connection test failed:", error)
+            return { connected: false, error: error instanceof Error ? error.message : String(error) }
+        }
+    }
+
+    /**
+     * Chat completion (streaming) with automatic endpoint fallback
+     */
+    async *chatStream(request: ChatRequest, accessToken?: string, projectIdOverride?: string): AsyncGenerator<ChatChunk> {
+        if (!this.isAuthenticated(accessToken)) {
+            throw new Error("Antigravity: Not authenticated. Please sign in with Google OAuth.")
+        }
+
+        const content = await this.requestGenerateContent(request, accessToken, projectIdOverride)
+        yield {
+            id: randomUUID(),
+            choices: [
+                {
+                    index: 0,
+                    delta: { content },
+                    finish_reason: "stop"
+                }
+            ]
+        }
+    }
+
+    /**
+     * Chat completion (non-streaming)
+     */
+    async chat(request: ChatRequest, accessToken?: string, projectIdOverride?: string): Promise<ChatChunk> {
+        if (!this.isAuthenticated(accessToken)) {
+            throw new Error("Antigravity: Not authenticated. Please sign in with Google OAuth.")
+        }
+
+        const content = await this.requestGenerateContent(request, accessToken, projectIdOverride)
+        return {
+            id: randomUUID(),
+            choices: [
+                {
+                    index: 0,
+                    message: {
+                        role: "assistant",
+                        content
+                    },
+                    finish_reason: "stop"
+                }
+            ]
+        }
+    }
 }
 
 export function getDefaultAntigravityConfig(): AntigravityConfig {
     return {
         enabled: true,
         endpoints: [
-            "https://daily.antigravity.dev/v1beta",
-            "https://autopush.antigravity.dev/v1beta",
-            "https://antigravity.dev/v1beta"
+            "https://daily-cloudcode-pa.sandbox.googleapis.com",
+            "https://autopush-cloudcode-pa.sandbox.googleapis.com",
+            "https://cloudcode-pa.googleapis.com"
         ]
     }
 }
