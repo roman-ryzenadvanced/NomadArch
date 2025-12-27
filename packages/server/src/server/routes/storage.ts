@@ -3,7 +3,7 @@ import { z } from "zod"
 import { InstanceStore } from "../../storage/instance-store"
 import { EventBus } from "../../events/bus"
 import { ModelPreferenceSchema } from "../../config/schema"
-import type { InstanceData, Task, SessionTasks } from "../../api-types"
+import type { InstanceData } from "../../api-types"
 import { WorkspaceManager } from "../../workspaces/manager"
 
 interface RouteDeps {
@@ -18,6 +18,8 @@ const TaskSchema = z.object({
   status: z.enum(["completed", "interrupted", "in-progress", "pending"]),
   timestamp: z.number(),
   messageIds: z.array(z.string()).optional(),
+  taskSessionId: z.string().optional(),
+  archived: z.boolean().optional(),
 })
 
 const InstanceDataSchema = z.object({
