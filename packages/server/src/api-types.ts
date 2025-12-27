@@ -16,6 +16,8 @@ export interface Task {
   status: TaskStatus
   timestamp: number
   messageIds?: string[] // IDs of messages associated with this task
+  taskSessionId?: string
+  archived?: boolean
 }
 
 export interface SessionTasks {
