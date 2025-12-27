@@ -26,6 +26,7 @@ import { registerAntigravityRoutes } from "./routes/antigravity"
 import { registerSkillsRoutes } from "./routes/skills"
 import { registerContextEngineRoutes } from "./routes/context-engine"
 import { registerNativeSessionsRoutes } from "./routes/native-sessions"
+import { registerSdkSyncRoutes } from "./routes/sdk-sync"
 import { initSessionManager } from "../storage/session-store"
 import { ServerMeta } from "../api-types"
 import { InstanceStore } from "../storage/instance-store"
@@ -142,6 +143,12 @@ export function createHttpServer(deps: HttpServerDeps) {
     workspaceManager: deps.workspaceManager,
     dataDir,
     eventBus: deps.eventBus,
+  })
+
+  // Register SDK session sync routes (for auto-migration from OpenCode to Native)
+  registerSdkSyncRoutes(app, {
+    logger: deps.logger,
+    dataDir,
   })
 
   registerInstanceProxyRoutes(app, { workspaceManager: deps.workspaceManager, logger: proxyLogger })
