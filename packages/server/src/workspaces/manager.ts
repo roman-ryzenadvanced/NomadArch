@@ -45,6 +45,31 @@ export class WorkspaceManager {
     return this.workspaces.get(id)?.port
   }
 
+  /**
+   * Generate a deterministic workspace ID based on folder path
+   * This ensures the same folder always gets the same workspace ID,
+   * allowing sessions to persist across app restarts
+   */
+  private generateDeterministicId(folderPath: string): string {
+    // Normalize the path for consistent hashing across platforms
+    const normalizedPath = folderPath.replace(/\\/g, '/').toLowerCase()
+
+    // Simple hash function to create a short, deterministic ID
+    let hash = 0
+    for (let i = 0; i < normalizedPath.length; i++) {
+      const char = normalizedPath.charCodeAt(i)
+      hash = ((hash << 5) - hash) + char
+      hash = hash & hash // Convert to 32bit integer
+    }
+
+    // Convert to base36 and ensure positive
+    const hashStr = Math.abs(hash).toString(36)
+
+    // Return a short but unique ID
+    return hashStr.padStart(8, '0')
+  }
+
+
   listFiles(workspaceId: string, relativePath = "."): FileSystemEntry[] {
     const workspace = this.requireWorkspace(workspaceId)
     const browser = new FileSystemBrowser({ rootDir: workspace.path })
@@ -71,10 +96,21 @@ export class WorkspaceManager {
     // Special constant for Native mode (no OpenCode binary)
     const NATIVE_MODE_PATH = "__nomadarch_native__"
 
-    const id = `${Date.now().toString(36)}`
     const binary = this.options.binaryRegistry.resolveDefault()
     const resolvedBinaryPath = this.resolveBinaryPath(binary.path)
     const workspacePath = path.isAbsolute(folder) ? folder : path.resolve(this.options.rootDir, folder)
+
+    // Generate a deterministic workspace ID based on the folder path
+    // This ensures the same folder always gets the same ID, allowing sessions to persist
+    const id = this.generateDeterministicId(workspacePath)
+
+    // Check if workspace already exists - if so, return the existing one
+    const existingWorkspace = this.workspaces.get(id)
+    if (existingWorkspace && existingWorkspace.status === "ready") {
+      this.options.logger.info({ workspaceId: id }, "Reusing existing workspace")
+      return existingWorkspace
+    }
+
     clearWorkspaceSearchCache(workspacePath)
 
     // Check if we're in native mode

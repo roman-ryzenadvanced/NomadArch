@@ -154,7 +154,12 @@ const AntigravitySettings: Component = () => {
 
         } catch (err: any) {
             console.error('Device auth error:', err)
-            setError(err.message || 'Authentication failed')
+            // Try to get detailed error message
+            let errorMessage = err.message || 'Authentication failed'
+            if (err.details) {
+                errorMessage += ` - ${err.details}`
+            }
+            setError(errorMessage)
             setIsAuthenticating(false)
         }
     }

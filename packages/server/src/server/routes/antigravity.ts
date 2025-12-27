@@ -110,9 +110,12 @@ export async function registerAntigravityRoutes(
             })
 
             if (!response.ok) {
-                const error = await response.text()
-                logger.error({ error, status: response.status }, "Device auth request failed")
-                return reply.status(500).send({ error: "Failed to start device authorization" })
+                const errorText = await response.text()
+                logger.error({ error: errorText, status: response.status }, "Device auth request failed")
+                return reply.status(500).send({
+                    error: `Device authorization failed: ${response.status}`,
+                    details: errorText
+                })
             }
 
             const data = await response.json() as {
@@ -142,7 +145,7 @@ export async function registerAntigravityRoutes(
                 }
             }
 
-            logger.info({ sessionId, userCode: data.user_code }, "Device auth session created")
+            logger.info({ sessionId, userCode: data.user_code, verificationUrl: data.verification_url }, "Device auth session created")
 
             return {
                 sessionId,
@@ -151,9 +154,12 @@ export async function registerAntigravityRoutes(
                 expiresIn: data.expires_in,
                 interval: data.interval
             }
-        } catch (error) {
-            logger.error({ error }, "Failed to start device authorization")
-            return reply.status(500).send({ error: "Failed to start device authorization" })
+        } catch (error: any) {
+            logger.error({ error: error.message, stack: error.stack }, "Failed to start device authorization")
+            return reply.status(500).send({
+                error: "Failed to start device authorization",
+                details: error.message
+            })
         }
     })
 
