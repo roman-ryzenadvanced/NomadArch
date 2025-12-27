@@ -1,5 +1,8 @@
 /**
  * Session Migration - Handles importing sessions when switching between SDK and Native modes
+ * 
+ * This module caches SDK session data to localStorage so it can be imported to Native mode
+ * when the user switches modes.
  */
 
 import { nativeSessionApi } from "../lib/lite-mode"
@@ -9,14 +12,84 @@ import type { Session } from "../types/session"
 
 const log = getLogger("session-migration")
 
+// LocalStorage key prefix for cached SDK sessions
+const SDK_SESSION_CACHE_PREFIX = "nomadarch_sdk_sessions_"
+
 // Track which workspaces have already been migrated to prevent duplicate migrations
 const migratedWorkspaces = new Set<string>()
+
+export interface CachedSession {
+    id: string
+    title?: string
+    parentId?: string | null
+    createdAt?: number
+    updatedAt?: number
+    model?: { providerId: string; modelId: string }
+    agent?: string
+}
 
 export interface MigrationResult {
     success: boolean
     imported: number
     skipped: number
     error?: string
+}
+
+/**
+ * Cache SDK sessions to localStorage for later migration
+ * This should be called whenever sessions are fetched in SDK mode
+ */
+export function cacheSDKSessions(workspaceId: string, sessionList: Session[]): void {
+    if (sessionList.length === 0) return
+
+    try {
+        const cached: CachedSession[] = sessionList.map(s => ({
+            id: s.id,
+            title: s.title,
+            parentId: s.parentId,
+            createdAt: s.time?.created,
+            updatedAt: s.time?.updated,
+            model: s.model,
+            agent: s.agent
+        }))
+
+        const key = SDK_SESSION_CACHE_PREFIX + workspaceId
+        localStorage.setItem(key, JSON.stringify(cached))
+        log.info({ workspaceId, count: cached.length }, "Cached SDK sessions for migration")
+    } catch (error) {
+        log.error({ workspaceId, error }, "Failed to cache SDK sessions")
+    }
+}
+
+/**
+ * Get cached SDK sessions from localStorage
+ */
+export function getCachedSDKSessions(workspaceId: string): CachedSession[] {
+    try {
+        const key = SDK_SESSION_CACHE_PREFIX + workspaceId
+        const cached = localStorage.getItem(key)
+        if (!cached) return []
+
+        const sessions = JSON.parse(cached) as CachedSession[]
+        log.info({ workspaceId, count: sessions.length }, "Retrieved cached SDK sessions")
+        return sessions
+    } catch (error) {
+        log.error({ workspaceId, error }, "Failed to retrieve cached SDK sessions")
+        return []
+    }
+}
+
+/**
+ * Clear cached SDK sessions after successful migration
+ */
+export function clearCachedSDKSessions(workspaceId: string): void {
+    try {
+        const key = SDK_SESSION_CACHE_PREFIX + workspaceId
+        localStorage.removeItem(key)
+        log.info({ workspaceId }, "Cleared cached SDK sessions")
+    } catch (error) {
+        log.error({ workspaceId, error }, "Failed to clear cached SDK sessions")
+    }
 }
 
 /**
@@ -52,6 +125,8 @@ export async function migrateSessionsToNative(
         id: string
         title?: string
         parentId?: string | null
+        createdAt?: number
+        updatedAt?: number
         time?: { created?: number; updated?: number }
         model?: { providerId: string; modelId: string }
         agent?: string
@@ -77,8 +152,8 @@ export async function migrateSessionsToNative(
             id: s.id,
             title: s.title,
             parentId: s.parentId,
-            createdAt: s.time?.created,
-            updatedAt: s.time?.updated,
+            createdAt: s.createdAt || s.time?.created,
+            updatedAt: s.updatedAt || s.time?.updated,
             model: s.model,
             agent: s.agent,
             messages: s.messages?.map(m => ({
@@ -94,6 +169,11 @@ export async function migrateSessionsToNative(
         log.info({ workspaceId, ...result }, "Session migration completed")
         markMigrated(workspaceId)
 
+        // Clear the cache after successful migration
+        if (result.success) {
+            clearCachedSDKSessions(workspaceId)
+        }
+
         return {
             success: result.success,
             imported: result.imported,
@@ -108,6 +188,40 @@ export async function migrateSessionsToNative(
             error: error instanceof Error ? error.message : String(error)
         }
     }
+}
+
+/**
+ * Auto-import cached SDK sessions to native mode
+ * This is the main entry point for automatic migration on startup
+ */
+export async function autoImportCachedSessions(workspaceId: string): Promise<MigrationResult> {
+    if (!needsMigration(workspaceId)) {
+        return { success: true, imported: 0, skipped: 0 }
+    }
+
+    // Get cached sessions from localStorage
+    const cachedSessions = getCachedSDKSessions(workspaceId)
+
+    if (cachedSessions.length === 0) {
+        // Also check in-memory sessions as a fallback
+        const memorySessions = getExistingSdkSessions(workspaceId)
+        if (memorySessions.length > 0) {
+            const migrationData = memorySessions.map(s => ({
+                id: s.id,
+                title: s.title,
+                parentId: s.parentId,
+                time: s.time,
+                model: s.model,
+                agent: s.agent
+            }))
+            return migrateSessionsToNative(workspaceId, migrationData)
+        }
+
+        markMigrated(workspaceId)
+        return { success: true, imported: 0, skipped: 0 }
+    }
+
+    return migrateSessionsToNative(workspaceId, cachedSessions)
 }
 
 /**
