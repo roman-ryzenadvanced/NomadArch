@@ -68,6 +68,8 @@ export class WorkspaceManager {
   }
 
   async create(folder: string, name?: string): Promise<WorkspaceDescriptor> {
+    // Special constant for Native mode (no OpenCode binary)
+    const NATIVE_MODE_PATH = "__nomadarch_native__"
 
     const id = `${Date.now().toString(36)}`
     const binary = this.options.binaryRegistry.resolveDefault()
@@ -75,7 +77,15 @@ export class WorkspaceManager {
     const workspacePath = path.isAbsolute(folder) ? folder : path.resolve(this.options.rootDir, folder)
     clearWorkspaceSearchCache(workspacePath)
 
-    this.options.logger.info({ workspaceId: id, folder: workspacePath, binary: resolvedBinaryPath }, "Creating workspace")
+    // Check if we're in native mode
+    const isNativeMode = resolvedBinaryPath === NATIVE_MODE_PATH || binary.path === NATIVE_MODE_PATH
+
+    this.options.logger.info({
+      workspaceId: id,
+      folder: workspacePath,
+      binary: resolvedBinaryPath,
+      isNativeMode
+    }, "Creating workspace")
 
     const proxyPath = `/workspaces/${id}/instance`
 
@@ -87,13 +97,14 @@ export class WorkspaceManager {
       status: "starting",
       proxyPath,
       binaryId: resolvedBinaryPath,
-      binaryLabel: binary.label,
-      binaryVersion: binary.version,
+      binaryLabel: isNativeMode ? "NomadArch Native" : binary.label,
+      binaryVersion: isNativeMode ? "Native" : binary.version,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
 
-    if (!descriptor.binaryVersion) {
+    // Native mode doesn't need binary version detection
+    if (!isNativeMode && !descriptor.binaryVersion) {
       descriptor.binaryVersion = this.detectBinaryVersion(resolvedBinaryPath)
     }
 
@@ -102,6 +113,31 @@ export class WorkspaceManager {
 
     this.options.eventBus.publish({ type: "workspace.created", workspace: descriptor })
 
+    // In native mode, we don't launch a binary - the workspace is immediately ready
+    // and uses native session management APIs instead
+    if (isNativeMode) {
+      this.options.logger.info({ workspaceId: id }, "Starting native mode workspace (no binary)")
+
+      // Native mode is immediately ready - no process to launch
+      descriptor.status = "ready"
+      descriptor.updatedAt = new Date().toISOString()
+      // No pid or port for native mode - it uses the server's own APIs
+
+      this.options.eventBus.publish({ type: "workspace.started", workspace: descriptor })
+      this.options.logger.info({ workspaceId: id }, "Native mode workspace ready")
+
+      // Trigger Context-Engine indexing (non-blocking)
+      const contextEngine = getContextEngineService()
+      if (contextEngine) {
+        contextEngine.indexPath(workspacePath).catch((error) => {
+          this.options.logger.warn({ workspaceId: id, error }, "Context-Engine indexing failed")
+        })
+      }
+
+      return descriptor
+    }
+
+    // SDK/binary mode - launch the OpenCode process
     const preferences = this.options.configStore.get().preferences ?? {}
     const userEnvironment = preferences.environmentVariables ?? {}
     const opencodeConfigDir = ensureWorkspaceOpencodeConfig(id)

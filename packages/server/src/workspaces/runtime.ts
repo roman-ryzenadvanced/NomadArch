@@ -33,6 +33,12 @@ export class WorkspaceRuntime {
   async launch(options: LaunchOptions): Promise<{ pid: number; port: number; exitPromise: Promise<ProcessExitInfo>; getLastOutput: () => string }> {
     this.validateFolder(options.folder)
 
+    // Native mode should not use the runtime - it uses native session management instead
+    const NATIVE_MODE_PATH = "__nomadarch_native__"
+    if (options.binaryPath === NATIVE_MODE_PATH) {
+      throw new Error(`Native mode does not use binary launches. Use native session management APIs instead.`)
+    }
+
     // Check if binary exists before attempting to launch
     try {
       accessSync(options.binaryPath, constants.F_OK)

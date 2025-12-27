@@ -6,6 +6,7 @@ import OllamaCloudSettings from "./settings/OllamaCloudSettings"
 import QwenCodeSettings from "./settings/QwenCodeSettings"
 import ZAISettings from "./settings/ZAISettings"
 import OpenCodeZenSettings from "./settings/OpenCodeZenSettings"
+import AntigravitySettings from "./settings/AntigravitySettings"
 
 interface AdvancedSettingsModalProps {
   open: boolean
@@ -75,6 +76,15 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
                 >
                   Z.AI
                 </button>
+                <button
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "antigravity"
+                    ? "border-purple-500 text-purple-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
+                  onClick={() => setActiveTab("antigravity")}
+                >
+                  🚀 Antigravity
+                </button>
               </div>
             </div>
 
@@ -114,6 +124,10 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
 
               <Show when={activeTab() === "zai"}>
                 <ZAISettings />
+              </Show>
+
+              <Show when={activeTab() === "antigravity"}>
+                <AntigravitySettings />
               </Show>
             </div>
 
