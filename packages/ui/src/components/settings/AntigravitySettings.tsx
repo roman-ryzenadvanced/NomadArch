@@ -1,5 +1,5 @@
-import { Component, createSignal, onMount, For, Show } from 'solid-js'
-import { Rocket, CheckCircle, XCircle, Loader, Sparkles, Key, LogOut, Shield, Terminal, Copy, ExternalLink } from 'lucide-solid'
+import { Component, createSignal, onMount, onCleanup, For, Show } from 'solid-js'
+import { Rocket, CheckCircle, XCircle, Loader, Sparkles, LogIn, LogOut, Shield, ExternalLink, Copy } from 'lucide-solid'
 import { getUserScopedKey } from '../../lib/user-storage'
 
 interface AntigravityModel {
@@ -29,15 +29,29 @@ const AntigravitySettings: Component = () => {
     const [connectionStatus, setConnectionStatus] = createSignal<'idle' | 'testing' | 'connected' | 'failed'>('idle')
     const [authStatus, setAuthStatus] = createSignal<'unknown' | 'authenticated' | 'unauthenticated'>('unknown')
     const [error, setError] = createSignal<string | null>(null)
-    const [showTokenInput, setShowTokenInput] = createSignal(false)
-    const [tokenInput, setTokenInput] = createSignal('')
+
+    // Device auth state
+    const [isAuthenticating, setIsAuthenticating] = createSignal(false)
+    const [deviceAuthSession, setDeviceAuthSession] = createSignal<{
+        sessionId: string
+        userCode: string
+        verificationUrl: string
+    } | null>(null)
     const [copied, setCopied] = createSignal(false)
+
+    let pollInterval: number | undefined
 
     // Check stored token on mount
     onMount(async () => {
         checkAuthStatus()
         await loadModels()
         await testConnection()
+    })
+
+    onCleanup(() => {
+        if (pollInterval) {
+            clearInterval(pollInterval)
+        }
     })
 
     const getStoredToken = (): AntigravityToken | null => {
@@ -101,33 +115,134 @@ const AntigravitySettings: Component = () => {
         }
     }
 
-    const handleTokenSubmit = () => {
-        const token = tokenInput().trim()
-        if (!token) {
-            setError('Please enter a valid token')
-            return
-        }
+    // Start device authorization flow
+    const startDeviceAuth = async () => {
+        setIsAuthenticating(true)
+        setError(null)
 
         try {
-            const tokenData: AntigravityToken = {
-                access_token: token,
-                expires_in: 3600, // 1 hour default
-                created_at: Date.now()
+            const response = await fetch('/api/antigravity/device-auth/start', {
+                method: 'POST'
+            })
+
+            if (!response.ok) {
+                throw new Error('Failed to start authentication')
             }
 
-            window.localStorage.setItem(
-                getUserScopedKey(ANTIGRAVITY_TOKEN_KEY),
-                JSON.stringify(tokenData)
-            )
+            const data = await response.json() as {
+                sessionId: string
+                userCode: string
+                verificationUrl: string
+                expiresIn: number
+                interval: number
+            }
 
-            setAuthStatus('authenticated')
-            setShowTokenInput(false)
-            setTokenInput('')
-            setError(null)
-            loadModels()
-        } catch (err) {
-            setError('Failed to save token')
+            setDeviceAuthSession({
+                sessionId: data.sessionId,
+                userCode: data.userCode,
+                verificationUrl: data.verificationUrl
+            })
+
+            // Start polling for token
+            const pollIntervalMs = (data.interval || 5) * 1000
+            pollInterval = window.setInterval(() => {
+                pollForToken(data.sessionId)
+            }, pollIntervalMs)
+
+            // Open verification URL in new tab
+            window.open(data.verificationUrl, '_blank')
+
+        } catch (err: any) {
+            console.error('Device auth error:', err)
+            setError(err.message || 'Authentication failed')
+            setIsAuthenticating(false)
         }
+    }
+
+    // Poll for token completion
+    const pollForToken = async (sessionId: string) => {
+        try {
+            const response = await fetch('/api/antigravity/device-auth/poll', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId })
+            })
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}))
+                if (response.status === 410 || response.status === 404) {
+                    // Session expired
+                    stopPolling()
+                    setError('Session expired. Please try again.')
+                    return
+                }
+                throw new Error(errorData.error || 'Poll failed')
+            }
+
+            const data = await response.json() as any
+
+            if (data.status === 'pending') {
+                // Still waiting, continue polling
+                return
+            }
+
+            if (data.status === 'success') {
+                // Got tokens! Save them
+                const token: AntigravityToken = {
+                    access_token: data.accessToken,
+                    refresh_token: data.refreshToken,
+                    expires_in: data.expiresIn,
+                    created_at: Date.now()
+                }
+
+                window.localStorage.setItem(
+                    getUserScopedKey(ANTIGRAVITY_TOKEN_KEY),
+                    JSON.stringify(token)
+                )
+
+                stopPolling()
+                setAuthStatus('authenticated')
+                setError(null)
+                loadModels()
+                return
+            }
+
+            if (data.status === 'denied') {
+                stopPolling()
+                setError('Access was denied. Please try again.')
+                return
+            }
+
+            if (data.status === 'expired') {
+                stopPolling()
+                setError('Session expired. Please try again.')
+                return
+            }
+
+            if (data.status === 'error') {
+                stopPolling()
+                setError(data.error || 'Authentication failed')
+                return
+            }
+
+        } catch (err: any) {
+            console.error('Poll error:', err)
+            // Don't stop polling on network errors, just log them
+        }
+    }
+
+    const stopPolling = () => {
+        if (pollInterval) {
+            clearInterval(pollInterval)
+            pollInterval = undefined
+        }
+        setIsAuthenticating(false)
+        setDeviceAuthSession(null)
+    }
+
+    const cancelAuth = () => {
+        stopPolling()
+        setError(null)
     }
 
     const signOut = () => {
@@ -135,11 +250,13 @@ const AntigravitySettings: Component = () => {
         setAuthStatus('unauthenticated')
     }
 
-    const copyCommand = async () => {
-        const command = 'npx opencode-antigravity-auth login'
-        await navigator.clipboard.writeText(command)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
+    const copyCode = async () => {
+        const session = deviceAuthSession()
+        if (session) {
+            await navigator.clipboard.writeText(session.userCode)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 2000)
+        }
     }
 
     const formatNumber = (num: number): string => {
@@ -199,7 +316,7 @@ const AntigravitySettings: Component = () => {
                         <h3 class="font-semibold text-purple-300 mb-1">Premium AI Models</h3>
                         <p class="text-sm text-zinc-300">
                             Antigravity provides access to Gemini 3 Pro/Flash, Claude Sonnet 4.5, Claude Opus 4.5,
-                            and GPT-OSS 120B through Google's infrastructure.
+                            and GPT-OSS 120B through Google's infrastructure. Sign in with your Google account to get started.
                         </p>
                     </div>
                 </div>
@@ -211,11 +328,11 @@ const AntigravitySettings: Component = () => {
                     <div class="flex items-center gap-3">
                         <Shield class="w-5 h-5 text-zinc-400" />
                         <div>
-                            <h4 class="font-medium text-white">Authentication</h4>
+                            <h4 class="font-medium text-white">Google Authentication</h4>
                             <p class="text-xs text-zinc-500">
                                 {authStatus() === 'authenticated'
-                                    ? 'Token configured - you can use Antigravity models'
-                                    : 'Configure authentication to access premium models'}
+                                    ? 'You are signed in and can use Antigravity models'
+                                    : 'Sign in with Google to access premium models'}
                             </p>
                         </div>
                     </div>
@@ -224,89 +341,86 @@ const AntigravitySettings: Component = () => {
                         <div class="flex items-center gap-3">
                             <span class="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/20 text-emerald-400 rounded-lg text-sm">
                                 <CheckCircle class="w-4 h-4" />
-                                Configured
+                                Authenticated
                             </span>
                             <button
                                 onClick={signOut}
                                 class="flex items-center gap-2 px-3 py-1.5 text-sm text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-colors"
                             >
                                 <LogOut class="w-4 h-4" />
-                                Clear
+                                Sign out
                             </button>
                         </div>
                     </Show>
                 </div>
 
+                {/* Not authenticated - show login button or device auth flow */}
                 <Show when={authStatus() === 'unauthenticated'}>
-                    {/* SDK Mode Instructions */}
-                    <div class="bg-blue-500/5 border border-blue-500/20 rounded-lg p-4 space-y-3">
-                        <div class="flex items-center gap-2 text-blue-400">
-                            <Terminal class="w-4 h-4" />
-                            <span class="font-medium text-sm">Recommended: Use OpenCode SDK Mode</span>
-                        </div>
-                        <p class="text-xs text-zinc-400">
-                            For the best experience, switch to OpenCode SDK mode in General settings.
-                            The Antigravity plugin handles authentication automatically via Google OAuth.
-                        </p>
-                        <div class="flex items-center gap-2">
-                            <code class="flex-1 px-3 py-2 bg-zinc-900 rounded text-xs font-mono text-zinc-300">
-                                npx opencode-antigravity-auth login
-                            </code>
-                            <button
-                                onClick={copyCommand}
-                                class="p-2 text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded transition-colors"
-                                title="Copy command"
-                            >
-                                {copied() ? <CheckCircle class="w-4 h-4 text-emerald-400" /> : <Copy class="w-4 h-4" />}
-                            </button>
-                        </div>
-                    </div>
+                    <Show when={!deviceAuthSession()}>
+                        <button
+                            onClick={startDeviceAuth}
+                            disabled={isAuthenticating()}
+                            class="w-full flex items-center justify-center gap-2 px-4 py-3 bg-purple-600 hover:bg-purple-500 disabled:bg-purple-600/50 text-white rounded-lg transition-colors"
+                        >
+                            {isAuthenticating() ? (
+                                <>
+                                    <Loader class="w-5 h-5 animate-spin" />
+                                    Starting authentication...
+                                </>
+                            ) : (
+                                <>
+                                    <LogIn class="w-5 h-5" />
+                                    Sign in with Google
+                                </>
+                            )}
+                        </button>
+                    </Show>
 
-                    {/* Manual Token Entry */}
-                    <div class="border-t border-zinc-800 pt-4">
-                        <Show when={!showTokenInput()}>
-                            <button
-                                onClick={() => setShowTokenInput(true)}
-                                class="flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors"
-                            >
-                                <Key class="w-4 h-4" />
-                                Or enter access token manually...
-                            </button>
-                        </Show>
-
-                        <Show when={showTokenInput()}>
-                            <div class="space-y-3">
-                                <label class="block text-sm font-medium text-zinc-300">
-                                    Access Token
-                                </label>
-                                <div class="flex gap-2">
-                                    <input
-                                        type="password"
-                                        value={tokenInput()}
-                                        onInput={(e) => setTokenInput(e.currentTarget.value)}
-                                        placeholder="Paste your Google OAuth access token..."
-                                        class="flex-1 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-                                    />
+                    {/* Device auth in progress - show code */}
+                    <Show when={deviceAuthSession()}>
+                        <div class="bg-purple-500/10 border border-purple-500/30 rounded-lg p-4 space-y-4">
+                            <div class="text-center">
+                                <p class="text-sm text-zinc-300 mb-3">
+                                    Enter this code on the Google sign-in page:
+                                </p>
+                                <div class="flex items-center justify-center gap-3">
+                                    <code class="px-6 py-3 bg-zinc-900 rounded-lg text-2xl font-mono font-bold text-white tracking-widest">
+                                        {deviceAuthSession()?.userCode}
+                                    </code>
                                     <button
-                                        onClick={handleTokenSubmit}
-                                        class="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-sm transition-colors"
+                                        onClick={copyCode}
+                                        class="p-2 text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-colors"
+                                        title="Copy code"
                                     >
-                                        Save
-                                    </button>
-                                    <button
-                                        onClick={() => { setShowTokenInput(false); setTokenInput(''); }}
-                                        class="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 rounded-lg text-sm transition-colors"
-                                    >
-                                        Cancel
+                                        {copied() ? <CheckCircle class="w-5 h-5 text-emerald-400" /> : <Copy class="w-5 h-5" />}
                                     </button>
                                 </div>
-                                <p class="text-xs text-zinc-500">
-                                    You can get an access token by running the Antigravity auth plugin in a terminal,
-                                    or by extracting it from an authenticated Google Cloud session.
-                                </p>
                             </div>
-                        </Show>
-                    </div>
+
+                            <div class="flex items-center justify-center gap-2 text-sm text-purple-300">
+                                <Loader class="w-4 h-4 animate-spin" />
+                                Waiting for you to complete sign-in...
+                            </div>
+
+                            <div class="flex items-center justify-center gap-4">
+                                <a
+                                    href={deviceAuthSession()?.verificationUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-sm transition-colors"
+                                >
+                                    <ExternalLink class="w-4 h-4" />
+                                    Open Google Sign-in
+                                </a>
+                                <button
+                                    onClick={cancelAuth}
+                                    class="px-4 py-2 text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    </Show>
                 </Show>
             </div>
 
@@ -387,7 +501,7 @@ const AntigravitySettings: Component = () => {
 
                 <Show when={!isLoading() && models().length === 0}>
                     <div class="text-center py-12 text-zinc-500">
-                        <p>Models will be available after configuration.</p>
+                        <p>Models will be available after signing in.</p>
                     </div>
                 </Show>
             </div>
@@ -396,25 +510,12 @@ const AntigravitySettings: Component = () => {
             <div class="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4">
                 <h4 class="font-medium text-white mb-2">How to Use</h4>
                 <ul class="text-sm text-zinc-400 space-y-1">
-                    <li>• <strong>SDK Mode (Recommended):</strong> Switch to OpenCode binary mode and install the antigravity auth plugin</li>
-                    <li>• <strong>Native Mode:</strong> Enter your access token manually above</li>
-                    <li>• Select any Antigravity model from the model picker in chat</li>
+                    <li>• Click "Sign in with Google" and enter the code on the Google page</li>
+                    <li>• Once authenticated, select any Antigravity model from the chat model picker</li>
                     <li>• Models include Gemini 3, Claude Sonnet/Opus 4.5, and GPT-OSS</li>
                     <li>• Thinking-enabled models show step-by-step reasoning</li>
+                    <li>• Full tool use and MCP support included</li>
                 </ul>
-            </div>
-
-            {/* Plugin Link */}
-            <div class="flex justify-center">
-                <a
-                    href="https://github.com/NoeFabris/opencode-antigravity-auth"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="flex items-center gap-2 text-sm text-purple-400 hover:text-purple-300 transition-colors"
-                >
-                    <ExternalLink class="w-4 h-4" />
-                    View Antigravity Auth Plugin on GitHub
-                </a>
             </div>
         </div>
     )
