@@ -158,6 +158,42 @@ export function registerNativeSessionsRoutes(app: FastifyInstance, deps: NativeS
         }
     })
 
+    // Import sessions from SDK mode - for migration when switching to native mode
+    app.post<{
+        Params: { workspaceId: string }
+        Body: {
+            sessions: Array<{
+                id: string
+                title?: string
+                parentId?: string | null
+                createdAt?: number
+                updatedAt?: number
+                model?: { providerId: string; modelId: string }
+                agent?: string
+                messages?: Array<{
+                    id: string
+                    role: "user" | "assistant" | "system" | "tool"
+                    content?: string
+                    createdAt?: number
+                }>
+            }>
+        }
+    }>("/api/native/workspaces/:workspaceId/sessions/import", async (request, reply) => {
+        try {
+            const result = await sessionManager.importSessions(
+                request.params.workspaceId,
+                request.body.sessions
+            )
+            logger.info({ workspaceId: request.params.workspaceId, ...result }, "Sessions imported from SDK mode")
+            return { success: true, ...result }
+        } catch (error) {
+            logger.error({ error }, "Failed to import sessions")
+            reply.code(500)
+            return { error: "Failed to import sessions" }
+        }
+    })
+
+
     // Get messages for a session
     app.get<{ Params: { workspaceId: string; sessionId: string } }>("/api/native/workspaces/:workspaceId/sessions/:sessionId/messages", async (request, reply) => {
         try {
