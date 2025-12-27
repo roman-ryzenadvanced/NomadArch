@@ -555,7 +555,7 @@ async function streamOllamaChat(
   messageId: string,
   assistantMessageId: string,
   assistantPartId: string,
-): Promise<void> {
+): Promise<string> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
 
@@ -682,6 +682,8 @@ async function streamOllamaChat(
       isEphemeral: false,
     })
   })
+
+  return fullText
 }
 
 async function streamQwenChat(
@@ -695,7 +697,7 @@ async function streamQwenChat(
   messageId: string,
   assistantMessageId: string,
   assistantPartId: string,
-): Promise<void> {
+): Promise<string> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
 
@@ -831,6 +833,8 @@ async function streamQwenChat(
     updatedAt: Date.now(),
     isEphemeral: false,
   })
+
+  return fullText
 }
 
 async function streamOpenCodeZenChat(
@@ -842,7 +846,7 @@ async function streamOpenCodeZenChat(
   messageId: string,
   assistantMessageId: string,
   assistantPartId: string,
-): Promise<void> {
+): Promise<string> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
 
@@ -978,6 +982,8 @@ async function streamOpenCodeZenChat(
     updatedAt: Date.now(),
     isEphemeral: false,
   })
+
+  return fullText
 }
 
 async function streamZAIChat(
@@ -989,7 +995,7 @@ async function streamZAIChat(
   messageId: string,
   assistantMessageId: string,
   assistantPartId: string,
-): Promise<void> {
+): Promise<string> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
 
@@ -1116,6 +1122,8 @@ async function streamZAIChat(
     updatedAt: Date.now(),
     isEphemeral: false,
   })
+
+  return fullText
 }
 
 async function streamAntigravityChat(
@@ -1127,7 +1135,7 @@ async function streamAntigravityChat(
   messageId: string,
   assistantMessageId: string,
   assistantPartId: string,
-): Promise<void> {
+): Promise<string> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS)
 
@@ -1254,6 +1262,26 @@ async function streamAntigravityChat(
     updatedAt: Date.now(),
     isEphemeral: false,
   })
+
+  return fullText
+}
+
+async function persistNativeMessages(
+  instanceId: string,
+  sessionId: string,
+  messages: Array<{
+    id: string
+    role: "user" | "assistant" | "system" | "tool"
+    content: string
+    createdAt: number
+    updatedAt: number
+  }>,
+): Promise<void> {
+  try {
+    await nativeSessionApi.appendMessages(instanceId, sessionId, messages)
+  } catch (error) {
+    log.warn("Failed to persist native messages", { instanceId, sessionId, error })
+  }
 }
 
 async function sendMessage(
@@ -1267,6 +1295,7 @@ async function sendMessage(
   if (!instance || !instance.client) {
     throw new Error("Instance not ready")
   }
+  const isNative = instance.binaryPath === "__nomadarch_native__"
 
   const instanceSessions = sessions().get(instanceId)
   const session = instanceSessions?.get(sessionId)
@@ -1450,10 +1479,11 @@ async function sendMessage(
       })
     })
 
+    let assistantText = ""
     try {
       if (providerId === "ollama-cloud") {
         const tStream1 = performance.now()
-        await streamOllamaChat(
+        assistantText = await streamOllamaChat(
           instanceId,
           sessionId,
           providerId,
@@ -1466,7 +1496,7 @@ async function sendMessage(
         const tStream2 = performance.now()
         addDebugLog(`Stream Complete: ${Math.round(tStream2 - tStream1)}ms`, "info")
       } else if (providerId === "opencode-zen") {
-        await streamOpenCodeZenChat(
+        assistantText = await streamOpenCodeZenChat(
           instanceId,
           sessionId,
           providerId,
@@ -1477,7 +1507,7 @@ async function sendMessage(
           assistantPartId,
         )
       } else if (providerId === "zai") {
-        await streamZAIChat(
+        assistantText = await streamZAIChat(
           instanceId,
           sessionId,
           providerId,
@@ -1488,7 +1518,7 @@ async function sendMessage(
           assistantPartId,
         )
       } else if (providerId === "antigravity") {
-        await streamAntigravityChat(
+        assistantText = await streamAntigravityChat(
           instanceId,
           sessionId,
           providerId,
@@ -1526,7 +1556,7 @@ async function sendMessage(
           return messageId
         }
 
-        await streamQwenChat(
+        assistantText = await streamQwenChat(
           instanceId,
           sessionId,
           providerId,
@@ -1538,6 +1568,25 @@ async function sendMessage(
           assistantMessageId,
           assistantPartId,
         )
+      }
+      if (isNative) {
+        const completedAt = Date.now()
+        await persistNativeMessages(instanceId, sessionId, [
+          {
+            id: messageId,
+            role: "user",
+            content: resolvedPrompt,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: assistantMessageId,
+            role: "assistant",
+            content: assistantText,
+            createdAt: now,
+            updatedAt: completedAt,
+          },
+        ])
       }
       return messageId
     } catch (error: any) {
