@@ -7,6 +7,7 @@ import { InstanceConfigProvider } from "./stores/instance-config"
 import { runtimeEnv } from "./lib/runtime-env"
 import LoginView from "./components/auth/LoginView"
 import { isLoggedIn, initializeUserContext, patchFetch, isInitialized } from "./lib/user-context"
+import { Toaster } from "solid-toast"
 import "./index.css"
 import "@git-diff-view/solid/styles/diff-view-pure.css"
 
@@ -28,20 +29,33 @@ const Root = () => {
   })
 
   return (
-    <Show when={isInitialized()}>
-      <Show
-        when={isLoggedIn()}
-        fallback={<LoginView onLoginSuccess={() => initializeUserContext()} />}
-      >
-        <ConfigProvider>
-          <InstanceConfigProvider>
-            <ThemeProvider>
-              <App />
-            </ThemeProvider>
-          </InstanceConfigProvider>
-        </ConfigProvider>
+    <>
+      <Toaster
+        position="top-right"
+        gutter={8}
+        toastOptions={{
+          style: {
+            background: "#1a1a1a",
+            color: "#fff",
+            border: "1px solid rgba(255,255,255,0.1)",
+          },
+        }}
+      />
+      <Show when={isInitialized()}>
+        <Show
+          when={isLoggedIn()}
+          fallback={<LoginView onLoginSuccess={() => initializeUserContext()} />}
+        >
+          <ConfigProvider>
+            <InstanceConfigProvider>
+              <ThemeProvider>
+                <App />
+              </ThemeProvider>
+            </InstanceConfigProvider>
+          </ConfigProvider>
+        </Show>
       </Show>
-    </Show>
+    </>
   )
 }
 
