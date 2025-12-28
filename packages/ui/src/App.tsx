@@ -100,6 +100,11 @@ const App: Component = () => {
   })
 
   onMount(() => {
+    // Initialize user context from Electron IPC
+    import("./lib/user-context").then(({ initializeUserContext }) => {
+      initializeUserContext()
+    })
+
     updateInstanceTabBarHeight()
     const handleResize = () => updateInstanceTabBarHeight()
     window.addEventListener("resize", handleResize)

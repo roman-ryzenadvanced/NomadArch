@@ -4,6 +4,7 @@ import { Button } from '@suid/material'
 import { Cloud, CheckCircle, XCircle, Loader } from 'lucide-solid'
 import { instances } from '../../stores/instances'
 import { fetchProviders } from '../../stores/session-api'
+import { userFetch } from '../../lib/user-context'
 
 interface OllamaCloudConfig {
   enabled: boolean
@@ -34,7 +35,7 @@ const OllamaCloudSettings: Component = () => {
   // Load config on mount
   onMount(async () => {
     try {
-      const response = await fetch('/api/ollama/config')
+      const response = await userFetch('/api/ollama/config')
       if (response.ok) {
         const data = await response.json()
         const maskedKey = typeof data.config?.apiKey === "string" && /^\*+$/.test(data.config.apiKey)
@@ -62,7 +63,7 @@ const OllamaCloudSettings: Component = () => {
         delete payload.apiKey
       }
 
-      const response = await fetch('/api/ollama/config', {
+      const response = await userFetch('/api/ollama/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -101,7 +102,7 @@ const OllamaCloudSettings: Component = () => {
     setConnectionStatus('testing')
 
     try {
-      const response = await fetch('/api/ollama/test', {
+      const response = await userFetch('/api/ollama/test', {
         method: 'POST'
       })
 
@@ -140,7 +141,7 @@ const OllamaCloudSettings: Component = () => {
   const loadModels = async () => {
     setIsLoadingModels(true)
     try {
-      const response = await fetch('/api/ollama/models')
+      const response = await userFetch('/api/ollama/models')
       if (response.ok) {
         const data = await response.json()
         // Handle different response formats

@@ -1,14 +1,8 @@
-import os from "os"
+import { getUserDataRoot as getRoot, getUserInstancesDir as getInstances, getUserIntegrationsDir as getIntegrations } from "./user-context"
 import path from "path"
 
-const DEFAULT_ROOT = path.join(os.homedir(), ".config", "codenomad")
-
 export function getUserDataRoot(): string {
-  const override = process.env.CODENOMAD_USER_DIR
-  if (override && override.trim().length > 0) {
-    return path.resolve(override)
-  }
-  return DEFAULT_ROOT
+  return getRoot()
 }
 
 export function getUserConfigPath(): string {
@@ -16,11 +10,11 @@ export function getUserConfigPath(): string {
 }
 
 export function getUserInstancesDir(): string {
-  return path.join(getUserDataRoot(), "instances")
+  return getInstances()
 }
 
 export function getUserIntegrationsDir(): string {
-  return path.join(getUserDataRoot(), "integrations")
+  return getIntegrations()
 }
 
 export function getOpencodeWorkspacesRoot(): string {

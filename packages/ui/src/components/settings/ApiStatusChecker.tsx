@@ -1,5 +1,6 @@
 import { Component, createSignal, onMount, For, Show, createEffect, on } from "solid-js"
 import { CheckCircle, XCircle, Loader, RefreshCw, Settings, AlertTriangle } from "lucide-solid"
+import { userFetch } from "../../lib/user-context"
 
 interface ApiStatus {
     id: string
@@ -28,7 +29,7 @@ const API_CHECKS: ApiStatusCheck[] = [
         checkEnabled: async () => true, // Always available
         testConnection: async () => {
             try {
-                const res = await fetch("/api/opencode-zen/test")
+                const res = await userFetch("/api/opencode-zen/test")
                 if (!res.ok) return false
                 const data = await res.json()
                 return data.connected === true
@@ -43,7 +44,7 @@ const API_CHECKS: ApiStatusCheck[] = [
         icon: "🦙",
         checkEnabled: async () => {
             try {
-                const res = await fetch("/api/ollama/config")
+                const res = await userFetch("/api/ollama/config")
                 if (!res.ok) return false
                 const data = await res.json()
                 return data.config?.enabled === true
@@ -53,7 +54,7 @@ const API_CHECKS: ApiStatusCheck[] = [
         },
         testConnection: async () => {
             try {
-                const res = await fetch("/api/ollama/test", { method: "POST" })
+                const res = await userFetch("/api/ollama/test", { method: "POST" })
                 if (!res.ok) return false
                 const data = await res.json()
                 return data.connected === true
@@ -68,7 +69,7 @@ const API_CHECKS: ApiStatusCheck[] = [
         icon: "🧠",
         checkEnabled: async () => {
             try {
-                const res = await fetch("/api/zai/config")
+                const res = await userFetch("/api/zai/config")
                 if (!res.ok) return false
                 const data = await res.json()
                 return data.config?.enabled === true
@@ -78,7 +79,7 @@ const API_CHECKS: ApiStatusCheck[] = [
         },
         testConnection: async () => {
             try {
-                const res = await fetch("/api/zai/test", { method: "POST" })
+                const res = await userFetch("/api/zai/test", { method: "POST" })
                 if (!res.ok) return false
                 const data = await res.json()
                 return data.connected === true

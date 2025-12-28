@@ -1,9 +1,9 @@
-import { FastifyInstance } from "fastify"
+import { FastifyInstance, FastifyRequest } from "fastify"
 import { ZAIClient, ZAI_MODELS, type ZAIConfig, type ZAIChatRequest, type ZAIMessage } from "../../integrations/zai-api"
 import { Logger } from "../../logger"
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs"
 import { join } from "path"
-import { getUserIntegrationsDir } from "../../user-data"
+import { getUserIntegrationsDir, getUserIdFromRequest } from "../../user-context"
 import { CORE_TOOLS, executeTools, type ToolCall, type ToolResult } from "../../tools/executor"
 import { getMcpManager } from "../../mcp/client"
 
@@ -11,11 +11,14 @@ interface ZAIRouteDeps {
     logger: Logger
 }
 
-const CONFIG_DIR = getUserIntegrationsDir()
-const CONFIG_FILE = join(CONFIG_DIR, "zai-config.json")
-
 // Maximum number of tool execution loops to prevent infinite recursion
 const MAX_TOOL_LOOPS = 10
+
+// Helper to get config file path for a user
+function getConfigFile(userId?: string | null): string {
+    const configDir = getUserIntegrationsDir(userId || undefined)
+    return join(configDir, "zai-config.json")
+}
 
 export async function registerZAIRoutes(
     app: FastifyInstance,
@@ -23,15 +26,12 @@ export async function registerZAIRoutes(
 ) {
     const logger = deps.logger.child({ component: "zai-routes" })
 
-    // Ensure config directory exists
-    if (!existsSync(CONFIG_DIR)) {
-        mkdirSync(CONFIG_DIR, { recursive: true })
-    }
-
-    // Get Z.AI configuration
+    // Get Z.AI configuration (per-user)
     app.get('/api/zai/config', async (request, reply) => {
         try {
-            const config = getZAIConfig()
+            const userId = getUserIdFromRequest(request)
+            const config = getZAIConfig(userId)
+            logger.debug({ userId }, "Getting Z.AI config for user")
             return { config: { ...config, apiKey: config.apiKey ? '***' : undefined } }
         } catch (error) {
             logger.error({ error }, "Failed to get Z.AI config")
@@ -39,12 +39,13 @@ export async function registerZAIRoutes(
         }
     })
 
-    // Update Z.AI configuration
+    // Update Z.AI configuration (per-user)
     app.post('/api/zai/config', async (request, reply) => {
         try {
+            const userId = getUserIdFromRequest(request)
             const { enabled, apiKey, endpoint } = request.body as Partial<ZAIConfig>
-            updateZAIConfig({ enabled, apiKey, endpoint })
-            logger.info("Z.AI configuration updated")
+            updateZAIConfig({ enabled, apiKey, endpoint }, userId)
+            logger.info({ userId }, "Z.AI configuration updated for user")
             return { success: true, config: { enabled, endpoint, apiKey: apiKey ? '***' : undefined } }
         } catch (error) {
             logger.error({ error }, "Failed to update Z.AI config")
@@ -52,10 +53,11 @@ export async function registerZAIRoutes(
         }
     })
 
-    // Test Z.AI connection
+    // Test Z.AI connection (per-user)
     app.post('/api/zai/test', async (request, reply) => {
         try {
-            const config = getZAIConfig()
+            const userId = getUserIdFromRequest(request)
+            const config = getZAIConfig(userId)
             if (!config.enabled) {
                 return reply.status(400).send({ error: "Z.AI is not enabled" })
             }
@@ -80,10 +82,11 @@ export async function registerZAIRoutes(
         }
     })
 
-    // Chat completion endpoint WITH MCP TOOL SUPPORT
+    // Chat completion endpoint WITH MCP TOOL SUPPORT (per-user)
     app.post('/api/zai/chat', async (request, reply) => {
         try {
-            const config = getZAIConfig()
+            const userId = getUserIdFromRequest(request)
+            const config = getZAIConfig(userId)
             if (!config.enabled) {
                 return reply.status(400).send({ error: "Z.AI is not enabled" })
             }
@@ -348,11 +351,12 @@ async function chatWithToolLoop(
     return lastResponse
 }
 
-function getZAIConfig(): ZAIConfig {
+function getZAIConfig(userId?: string | null): ZAIConfig {
+    const configFile = getConfigFile(userId)
     try {
-        console.log(`[Z.AI] Looking for config at: ${CONFIG_FILE}`)
-        if (existsSync(CONFIG_FILE)) {
-            const data = readFileSync(CONFIG_FILE, 'utf-8')
+        console.log(`[Z.AI] Looking for config at: ${configFile} (user: ${userId || "default"})`)
+        if (existsSync(configFile)) {
+            const data = readFileSync(configFile, 'utf-8')
             const parsed = JSON.parse(data)
             console.log(`[Z.AI] Config loaded from file, enabled: ${parsed.enabled}`)
             return parsed
@@ -365,24 +369,27 @@ function getZAIConfig(): ZAIConfig {
     }
 }
 
-function updateZAIConfig(config: Partial<ZAIConfig>): void {
+function updateZAIConfig(config: Partial<ZAIConfig>, userId?: string | null): void {
+    const configFile = getConfigFile(userId)
+    const configDir = getUserIntegrationsDir(userId || undefined)
+
     // Ensure directory exists with proper error handling
     try {
-        if (!existsSync(CONFIG_DIR)) {
-            console.log(`[Z.AI] Creating config directory: ${CONFIG_DIR}`)
-            mkdirSync(CONFIG_DIR, { recursive: true })
+        if (!existsSync(configDir)) {
+            console.log(`[Z.AI] Creating config directory: ${configDir}`)
+            mkdirSync(configDir, { recursive: true })
         }
     } catch (mkdirError) {
         console.error(`[Z.AI] Failed to create config directory:`, mkdirError)
         throw new Error(`Failed to create config directory: ${mkdirError}`)
     }
 
-    const current = getZAIConfig()
+    const current = getZAIConfig(userId)
     const updated = { ...current, ...config }
 
     try {
-        console.log(`[Z.AI] Writing config to: ${CONFIG_FILE}`)
-        writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2), 'utf-8')
+        console.log(`[Z.AI] Writing config to: ${configFile} (user: ${userId || "default"})`)
+        writeFileSync(configFile, JSON.stringify(updated, null, 2), 'utf-8')
         console.log(`[Z.AI] Config saved successfully`)
     } catch (writeError) {
         console.error(`[Z.AI] Failed to write config file:`, writeError)

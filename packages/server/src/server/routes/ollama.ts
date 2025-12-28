@@ -9,10 +9,13 @@ import {
 import { Logger } from "../../logger"
 import fs from "fs"
 import path from "path"
-import { getUserIntegrationsDir } from "../../user-data"
+import { getUserIntegrationsDir, getUserIdFromRequest } from "../../user-context"
 
-const CONFIG_DIR = getUserIntegrationsDir()
-const CONFIG_FILE = path.join(CONFIG_DIR, "ollama-config.json")
+// Helper to get config file path for a user
+function getConfigFile(userId?: string | null): string {
+  const configDir = getUserIntegrationsDir(userId || undefined)
+  return path.join(configDir, "ollama-config.json")
+}
 
 interface OllamaRouteDeps {
   logger: Logger
@@ -26,7 +29,8 @@ export async function registerOllamaRoutes(
 
   app.get('/api/ollama/config', async (request, reply) => {
     try {
-      const config = getOllamaConfig()
+      const userId = getUserIdFromRequest(request)
+      const config = getOllamaConfig(userId)
       return { config: { ...config, apiKey: config.apiKey ? '***' : undefined } }
     } catch (error) {
       logger.error({ error }, "Failed to get Ollama config")
@@ -48,9 +52,10 @@ export async function registerOllamaRoutes(
     }
   }, async (request, reply) => {
     try {
+      const userId = getUserIdFromRequest(request)
       const { enabled, apiKey, endpoint } = request.body as any
-      updateOllamaConfig({ enabled, apiKey, endpoint })
-      logger.info("Ollama Cloud configuration updated")
+      updateOllamaConfig({ enabled, apiKey, endpoint }, userId)
+      logger.info({ userId }, "Ollama Cloud configuration updated for user")
       return { success: true, config: { enabled, endpoint, apiKey: apiKey ? '***' : undefined } }
     } catch (error) {
       logger.error({ error }, "Failed to update Ollama config")
@@ -60,7 +65,8 @@ export async function registerOllamaRoutes(
 
   app.post('/api/ollama/test', async (request, reply) => {
     try {
-      const config = getOllamaConfig()
+      const userId = getUserIdFromRequest(request)
+      const config = getOllamaConfig(userId)
       if (!config.enabled) {
         return reply.status(400).send({ error: "Ollama Cloud is not enabled" })
       }
@@ -556,24 +562,27 @@ export async function registerOllamaRoutes(
   logger.info("Ollama Cloud routes registered")
 }
 
-function getOllamaConfig(): OllamaCloudConfig {
+function getOllamaConfig(userId?: string | null): OllamaCloudConfig {
+  const configFile = getConfigFile(userId)
   try {
-    if (!fs.existsSync(CONFIG_FILE)) {
+    if (!fs.existsSync(configFile)) {
       return { enabled: false, endpoint: "https://ollama.com" }
     }
-    const data = fs.readFileSync(CONFIG_FILE, 'utf-8')
+    const data = fs.readFileSync(configFile, 'utf-8')
     return JSON.parse(data)
   } catch {
     return { enabled: false, endpoint: "https://ollama.com" }
   }
 }
 
-function updateOllamaConfig(config: Partial<OllamaCloudConfig>): void {
+function updateOllamaConfig(config: Partial<OllamaCloudConfig>, userId?: string | null): void {
+  const configFile = getConfigFile(userId)
+  const configDir = getUserIntegrationsDir(userId || undefined)
   try {
-    if (!fs.existsSync(CONFIG_DIR)) {
-      fs.mkdirSync(CONFIG_DIR, { recursive: true })
+    if (!fs.existsSync(configDir)) {
+      fs.mkdirSync(configDir, { recursive: true })
     }
-    const current = getOllamaConfig()
+    const current = getOllamaConfig(userId)
 
     // Only update apiKey if a new non-empty value is provided
     const updated = {
@@ -583,8 +592,8 @@ function updateOllamaConfig(config: Partial<OllamaCloudConfig>): void {
       apiKey: config.apiKey || current.apiKey
     }
 
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2))
-    console.log(`[Ollama] Config saved: enabled=${updated.enabled}, endpoint=${updated.endpoint}, hasApiKey=${!!updated.apiKey}`)
+    fs.writeFileSync(configFile, JSON.stringify(updated, null, 2))
+    console.log(`[Ollama] Config saved for user ${userId || "default"}: enabled=${updated.enabled}, endpoint=${updated.endpoint}, hasApiKey=${!!updated.apiKey}`)
   } catch (error) {
     console.error("Failed to save Ollama config:", error)
   }

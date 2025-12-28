@@ -2,6 +2,7 @@ import { Component, createSignal, onMount, Show } from 'solid-js'
 import toast from 'solid-toast'
 import { Button } from '@suid/material'
 import { Cpu, CheckCircle, XCircle, Loader, Key, ExternalLink } from 'lucide-solid'
+import { userFetch } from '../../lib/user-context'
 
 interface ZAIConfig {
     enabled: boolean
@@ -19,7 +20,7 @@ const ZAISettings: Component = () => {
     // Load config on mount
     onMount(async () => {
         try {
-            const response = await fetch('/api/zai/config')
+            const response = await userFetch('/api/zai/config')
             if (response.ok) {
                 const data = await response.json()
                 setConfig(data.config)
@@ -37,7 +38,7 @@ const ZAISettings: Component = () => {
     const saveConfig = async () => {
         setIsLoading(true)
         try {
-            const response = await fetch('/api/zai/config', {
+            const response = await userFetch('/api/zai/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(config())
@@ -66,7 +67,7 @@ const ZAISettings: Component = () => {
         setConnectionStatus('testing')
 
         try {
-            const response = await fetch('/api/zai/test', {
+            const response = await userFetch('/api/zai/test', {
                 method: 'POST'
             })
 
@@ -104,7 +105,7 @@ const ZAISettings: Component = () => {
 
     const loadModels = async () => {
         try {
-            const response = await fetch('/api/zai/models')
+            const response = await userFetch('/api/zai/models')
             if (response.ok) {
                 const data = await response.json()
                 setModels(data.models.map((m: any) => m.name))
