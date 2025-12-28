@@ -661,22 +661,23 @@ async function streamWithZAI(
     let content = ""
     const toolCalls: ToolCall[] = []
 
-    const baseUrl = "https://api.z.ai"
+    const baseUrl = "https://api.z.ai/api"
 
     try {
         const headers: Record<string, string> = {
             "Content-Type": "application/json",
         }
 
-        if (accessToken) {
-            headers["Authorization"] = `Bearer ${accessToken}`
+        if (!accessToken) {
+            throw new Error("Z.AI API key required. Please authenticate with Z.AI first.")
         }
+        headers["Authorization"] = `Bearer ${accessToken}`
 
-        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+        const response = await fetch(`${baseUrl}/paas/v4/chat/completions`, {
             method: "POST",
             headers,
             body: JSON.stringify({
-                model: model ?? "z1-mini",
+                model: model ?? "glm-4.7",
                 messages,
                 stream: true,
                 tools: tools.length > 0 ? tools : undefined,

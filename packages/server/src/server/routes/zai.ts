@@ -350,22 +350,42 @@ async function chatWithToolLoop(
 
 function getZAIConfig(): ZAIConfig {
     try {
+        console.log(`[Z.AI] Looking for config at: ${CONFIG_FILE}`)
         if (existsSync(CONFIG_FILE)) {
             const data = readFileSync(CONFIG_FILE, 'utf-8')
-            return JSON.parse(data)
+            const parsed = JSON.parse(data)
+            console.log(`[Z.AI] Config loaded from file, enabled: ${parsed.enabled}`)
+            return parsed
         }
+        console.log(`[Z.AI] Config file not found, using defaults`)
         return { enabled: false, endpoint: "https://api.z.ai/api/coding/paas/v4", timeout: 300000 }
-    } catch {
+    } catch (error) {
+        console.error(`[Z.AI] Error reading config:`, error)
         return { enabled: false, endpoint: "https://api.z.ai/api/coding/paas/v4", timeout: 300000 }
     }
 }
 
 function updateZAIConfig(config: Partial<ZAIConfig>): void {
-    // Ensure directory exists
-    if (!existsSync(CONFIG_DIR)) {
-        mkdirSync(CONFIG_DIR, { recursive: true })
+    // Ensure directory exists with proper error handling
+    try {
+        if (!existsSync(CONFIG_DIR)) {
+            console.log(`[Z.AI] Creating config directory: ${CONFIG_DIR}`)
+            mkdirSync(CONFIG_DIR, { recursive: true })
+        }
+    } catch (mkdirError) {
+        console.error(`[Z.AI] Failed to create config directory:`, mkdirError)
+        throw new Error(`Failed to create config directory: ${mkdirError}`)
     }
+
     const current = getZAIConfig()
     const updated = { ...current, ...config }
-    writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2))
+
+    try {
+        console.log(`[Z.AI] Writing config to: ${CONFIG_FILE}`)
+        writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2), 'utf-8')
+        console.log(`[Z.AI] Config saved successfully`)
+    } catch (writeError) {
+        console.error(`[Z.AI] Failed to write config file:`, writeError)
+        throw new Error(`Failed to write config file: ${writeError}`)
+    }
 }
