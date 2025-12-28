@@ -481,6 +481,8 @@ if (isMac) {
 }
 
 app.whenReady().then(() => {
+  clearGuestUsers()
+  logoutActiveUser()
   ensureDefaultUsers()
   applyUserEnvToCli()
   startCli()

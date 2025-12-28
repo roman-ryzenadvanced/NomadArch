@@ -111,19 +111,30 @@ function migrateLegacyData(targetDir: string) {
 
 export function ensureDefaultUsers(): UserRecord {
   const store = readStore()
-  if (store.users.length > 0) {
-    const active = store.users.find((u) => u.id === store.activeUserId) ?? store.users[0]
-    if (!store.activeUserId) {
-      store.activeUserId = active.id
+
+  // If roman exists, ensure his password is updated to the new required one if it matches the old default
+  const roman = store.users.find(u => u.name === "roman")
+  if (roman && roman.salt && roman.passwordHash) {
+    const oldDefaultHash = hashPassword("q1w2e3r4", roman.salt)
+    if (roman.passwordHash === oldDefaultHash) {
+      console.log("[UserStore] Updating roman's password to new default")
+      const newSalt = generateSalt()
+      roman.salt = newSalt
+      roman.passwordHash = hashPassword("!@#$q1w2e3r4", newSalt)
+      roman.updatedAt = nowIso()
       writeStore(store)
     }
+  }
+
+  if (store.users.length > 0) {
+    const active = store.users.find((u) => u.id === store.activeUserId) ?? store.users[0]
     return active
   }
 
   const existingIds = new Set<string>()
   const userId = ensureUniqueId("roman", existingIds)
   const salt = generateSalt()
-  const passwordHash = hashPassword("q1w2e3r4", salt)
+  const passwordHash = hashPassword("!@#$q1w2e3r4", salt)
   const record: UserRecord = {
     id: userId,
     name: "roman",
@@ -134,7 +145,6 @@ export function ensureDefaultUsers(): UserRecord {
   }
 
   store.users.push(record)
-  store.activeUserId = record.id
   writeStore(store)
 
   const userDir = getUserDir(record.id)
@@ -151,6 +161,13 @@ export function getActiveUser(): UserRecord | null {
   const store = readStore()
   if (!store.activeUserId) return null
   return store.users.find((user) => user.id === store.activeUserId) ?? null
+}
+
+export function logoutActiveUser() {
+  const store = readStore()
+  store.activeUserId = undefined
+  writeStore(store)
+  console.log("[UserStore] Active user logged out")
 }
 
 export function setActiveUser(userId: string) {
