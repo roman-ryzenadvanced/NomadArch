@@ -20,8 +20,9 @@ function detectHost(): HostRuntime {
     return "web"
   }
 
-  const win = window as Window & { electronAPI?: unknown }
-  if (typeof win.electronAPI !== "undefined") {
+  // Check for common Electron injection patterns
+  const win = window as any
+  if (win.electronAPI || win.electron || win.ipcRenderer || win.process?.versions?.electron) {
     return "electron"
   }
 

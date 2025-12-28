@@ -6,7 +6,7 @@ import { ConfigProvider } from "./stores/preferences"
 import { InstanceConfigProvider } from "./stores/instance-config"
 import { runtimeEnv } from "./lib/runtime-env"
 import LoginView from "./components/auth/LoginView"
-import { isLoggedIn, initializeUserContext, patchFetch } from "./lib/user-context"
+import { isLoggedIn, initializeUserContext, patchFetch, isInitialized } from "./lib/user-context"
 import "./index.css"
 import "@git-diff-view/solid/styles/diff-view-pure.css"
 
@@ -28,17 +28,19 @@ const Root = () => {
   })
 
   return (
-    <Show
-      when={isLoggedIn()}
-      fallback={<LoginView onLoginSuccess={() => initializeUserContext()} />}
-    >
-      <ConfigProvider>
-        <InstanceConfigProvider>
-          <ThemeProvider>
-            <App />
-          </ThemeProvider>
-        </InstanceConfigProvider>
-      </ConfigProvider>
+    <Show when={isInitialized()}>
+      <Show
+        when={isLoggedIn()}
+        fallback={<LoginView onLoginSuccess={() => initializeUserContext()} />}
+      >
+        <ConfigProvider>
+          <InstanceConfigProvider>
+            <ThemeProvider>
+              <App />
+            </ThemeProvider>
+          </InstanceConfigProvider>
+        </ConfigProvider>
+      </Show>
     </Show>
   )
 }
