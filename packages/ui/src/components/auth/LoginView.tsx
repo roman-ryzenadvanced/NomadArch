@@ -96,12 +96,14 @@ const LoginView: Component<LoginViewProps> = (props) => {
                     password: password(),
                 })
 
-                console.log("[LoginView] Login result:", result)
+                console.log("[LoginView] Login result:", JSON.stringify(result))
                 if (result?.success) {
+                    console.log("[LoginView] SUCCESS! Calling onLoginSuccess with:", result.user)
                     toast.success(`Welcome back, ${result.user.name}!`)
                     setActiveUserId(result.user.id)
                     props.onLoginSuccess(result.user)
                 } else {
+                    console.log("[LoginView] FAILED - result.success is:", result?.success)
                     toast.error("Invalid key for this identity")
                 }
             } else {
