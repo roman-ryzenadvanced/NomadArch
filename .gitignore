@@ -111,3 +111,5 @@ sdk-sync-debug.log
 **/messages.json
 **/workspaces.json
 *.json.bak
+Dev Chat with IDEs/
+**/*.txt.bak
