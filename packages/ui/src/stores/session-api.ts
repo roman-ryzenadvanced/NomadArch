@@ -40,6 +40,20 @@ import { getUserScopedKey } from "../lib/user-storage"
 const log = getLogger("api")
 
 type ProviderMap = Map<string, Provider>
+export const ANTIGRAVITY_MODEL_IDS = new Set([
+  "gemini-3-pro-low",
+  "gemini-3-pro-high",
+  "gemini-3-flash",
+  "claude-sonnet-4-5",
+  "claude-sonnet-4-5-thinking-low",
+  "claude-sonnet-4-5-thinking-medium",
+  "claude-sonnet-4-5-thinking-high",
+  "claude-opus-4-5-thinking-low",
+  "claude-opus-4-5-thinking-medium",
+  "claude-opus-4-5-thinking-high",
+  "gpt-oss-120b-medium",
+])
+const ANTIGRAVITY_PROJECT_KEY = "antigravity_project_id"
 
 async function fetchJson<T>(url: string): Promise<T | null> {
   try {
@@ -271,11 +285,25 @@ export function isAntigravityTokenValid(token: { expires_in: number; created_at:
   return Date.now() < expiresAt
 }
 
+export function getStoredAntigravityProjectId(): string | undefined {
+  if (typeof window === "undefined") return undefined
+  try {
+    const value = window.localStorage.getItem(getUserScopedKey(ANTIGRAVITY_PROJECT_KEY))
+    return value && value.trim().length > 0 ? value.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function fetchAntigravityProvider(): Promise<Provider | null> {
   const token = getStoredAntigravityToken()
+  const projectId = getStoredAntigravityProjectId()
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   if (token?.access_token) {
     headers["Authorization"] = `Bearer ${token.access_token}`
+  }
+  if (projectId) {
+    headers["X-Antigravity-Project"] = projectId
   }
 
   try {
@@ -295,7 +323,7 @@ async function fetchAntigravityProvider(): Promise<Provider | null> {
 
     return {
       id: "antigravity",
-      name: "Antigravity (Google OAuth)",
+      name: "Antigravity",
       models: models.map((model) => ({
         id: model.id,
         name: model.name,
@@ -994,14 +1022,37 @@ async function fetchProviders(instanceId: string): Promise<void> {
       }
     }
 
+    const normalizedProviders = providerList
+      .map((provider) => {
+        if (provider.id !== "google") return provider
+        const filteredModels = provider.models.filter((model: Model) => ANTIGRAVITY_MODEL_IDS.has(model.id))
+        if (filteredModels.length === 0) return null
+        const defaultModelId = filteredModels.some((model: Model) => model.id === provider.defaultModelId)
+          ? provider.defaultModelId
+          : filteredModels[0]?.id
+        return {
+          ...provider,
+          name: "Antigravity",
+          defaultModelId,
+          models: filteredModels,
+        }
+      })
+      .filter(Boolean) as typeof providerList
+
     // Filter out Z.AI providers from SDK to use our custom routing with full message history
-    const filteredBaseProviders = providerList.filter((provider) =>
+    const filteredBaseProviders = normalizedProviders.filter((provider) =>
       !provider.id.toLowerCase().includes("zai") &&
       !provider.id.toLowerCase().includes("z.ai") &&
       !provider.id.toLowerCase().includes("glm")
     )
 
-    const extraProviders = await fetchExtraProviders()
+    let extraProviders = await fetchExtraProviders()
+    if (!isNative) {
+      const hasSdkAntigravity = normalizedProviders.some((provider) => provider.id === "google")
+      if (hasSdkAntigravity) {
+        extraProviders = extraProviders.filter((provider) => provider.id !== "antigravity")
+      }
+    }
     const baseProviders = removeDuplicateProviders(filteredBaseProviders, extraProviders)
     const mergedProviders = mergeProviders(baseProviders, extraProviders)
 

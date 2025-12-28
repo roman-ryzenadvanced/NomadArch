@@ -19,7 +19,14 @@ import {
   clearCompactionSuggestion,
   type CompactionResult,
 } from "./session-compaction"
-import { createSession, loadMessages, getStoredAntigravityToken, isAntigravityTokenValid } from "./session-api"
+import {
+  ANTIGRAVITY_MODEL_IDS,
+  createSession,
+  getStoredAntigravityProjectId,
+  getStoredAntigravityToken,
+  isAntigravityTokenValid,
+  loadMessages,
+} from "./session-api"
 import { showToastNotification } from "../lib/notifications"
 import { QwenOAuthManager } from "../lib/integrations/qwen-oauth"
 import { getUserScopedKey } from "../lib/user-storage"
@@ -496,6 +503,7 @@ async function readSseStream(
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => {
       timedOut = true
+      shouldStop = true
       reader.cancel().catch(() => { })
     }, idleTimeoutMs)
   }
@@ -505,9 +513,15 @@ async function readSseStream(
     let chunkCount = 0
     let lastYieldTime = performance.now()
     while (!shouldStop) {
-      const { done, value } = await reader.read()
+      let readResult: ReadableStreamReadResult<Uint8Array>
+      try {
+        readResult = await reader.read()
+      } catch (error) {
+        if (timedOut) break
+        throw error
+      }
+      const { done, value } = readResult
       if (done) break
-      resetIdleTimer()
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split("\n")
       buffer = lines.pop() || ""
@@ -517,6 +531,7 @@ async function readSseStream(
         if (!trimmed.startsWith("data:")) continue
         const data = trimmed.slice(5).trim()
         if (!data) continue
+        resetIdleTimer()
         if (data === "[DONE]") {
           shouldStop = true
           break
@@ -1175,6 +1190,10 @@ async function streamAntigravityChat(
     "Content-Type": "application/json",
     Authorization: `Bearer ${token.access_token}`,
   }
+  const projectId = getStoredAntigravityProjectId()
+  if (projectId) {
+    headers["X-Antigravity-Project"] = projectId
+  }
 
   const response = await fetch("/api/antigravity/chat", {
     method: "POST",
@@ -1491,6 +1510,10 @@ async function sendMessage(
   })
 
   const providerId = effectiveModel.providerId
+  const useAntigravity =
+    providerId === "antigravity" ||
+    (providerId === "google" && ANTIGRAVITY_MODEL_IDS.has(effectiveModel.modelId))
+  const routingProviderId = useAntigravity ? "antigravity" : providerId
   const tPre1 = performance.now()
   const systemMessage = await untrack(() => mergeSystemInstructions(instanceId, sessionId, prompt))
   const tPre2 = performance.now()
@@ -1498,7 +1521,7 @@ async function sendMessage(
     addDebugLog(`Merge System Instructions: ${Math.round(tPre2 - tPre1)}ms`, "warn")
   }
 
-  if (providerId === "ollama-cloud" || providerId === "qwen-oauth" || providerId === "opencode-zen" || providerId === "zai" || providerId === "antigravity") {
+  if (providerId === "ollama-cloud" || providerId === "qwen-oauth" || providerId === "opencode-zen" || providerId === "zai" || useAntigravity) {
     const store = messageStoreBus.getOrCreate(instanceId)
     const now = Date.now()
     const assistantMessageId = createId("msg")
@@ -1530,7 +1553,7 @@ async function sendMessage(
       store.setMessageInfo(assistantMessageId, {
         id: assistantMessageId,
         role: "assistant",
-        providerID: effectiveModel.providerId,
+        providerID: routingProviderId,
         modelID: effectiveModel.modelId,
         time: { created: now, completed: 0 },
       } as any)
@@ -1582,11 +1605,11 @@ async function sendMessage(
           assistantMessageId,
           assistantPartId,
         )
-      } else if (providerId === "antigravity") {
+      } else if (useAntigravity) {
         assistantText = await streamAntigravityChat(
           instanceId,
           sessionId,
-          providerId,
+          routingProviderId,
           effectiveModel.modelId,
           externalMessages,
           messageId,
@@ -1695,26 +1718,33 @@ async function sendMessage(
         updatedAt: Date.now(),
         isEphemeral: false,
       })
+      const rawErrorMessage = error?.message || "Request failed"
+      const normalizedErrorMessage = /aborted|abort/i.test(rawErrorMessage)
+        ? "Request timed out. The provider may be unavailable."
+        : rawErrorMessage
       store.setMessageInfo(assistantMessageId, {
         id: assistantMessageId,
         role: "assistant",
-        providerID: effectiveModel.providerId,
+        providerID: routingProviderId,
         modelID: effectiveModel.modelId,
         time: { created: now, completed: Date.now() },
-        error: { name: "UnknownError", message: error?.message || "Request failed" },
+        error: { name: "UnknownError", message: normalizedErrorMessage },
       } as any)
+      const failedProvider = useAntigravity ? "antigravity" : providerId
       showToastNotification({
         title:
-          providerId === "ollama-cloud"
+          failedProvider === "ollama-cloud"
             ? "Ollama request failed"
-            : providerId === "zai"
+            : failedProvider === "zai"
               ? "Z.AI request failed"
-              : providerId === "opencode-zen"
+              : failedProvider === "opencode-zen"
                 ? "OpenCode Zen request failed"
-                : providerId === "antigravity"
+                : failedProvider === "antigravity"
                   ? "Antigravity request failed"
-                  : "Qwen request failed",
-        message: error?.message || "Request failed",
+                  : failedProvider === "qwen-oauth"
+                    ? "Qwen request failed"
+                    : "Request failed",
+        message: normalizedErrorMessage,
         variant: "error",
         duration: 8000,
       })
