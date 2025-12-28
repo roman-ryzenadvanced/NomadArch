@@ -1,9 +1,12 @@
 import { render } from "solid-js/web"
+import { Show, onMount } from "solid-js"
 import App from "./App"
 import { ThemeProvider } from "./lib/theme"
 import { ConfigProvider } from "./stores/preferences"
 import { InstanceConfigProvider } from "./stores/instance-config"
 import { runtimeEnv } from "./lib/runtime-env"
+import LoginView from "./components/auth/LoginView"
+import { isLoggedIn, initializeUserContext, patchFetch } from "./lib/user-context"
 import "./index.css"
 import "@git-diff-view/solid/styles/diff-view-pure.css"
 
@@ -18,15 +21,26 @@ if (typeof document !== "undefined") {
   document.documentElement.dataset.runtimePlatform = runtimeEnv.platform
 }
 
-render(
-  () => (
-    <ConfigProvider>
-      <InstanceConfigProvider>
-        <ThemeProvider>
-          <App />
-        </ThemeProvider>
-      </InstanceConfigProvider>
-    </ConfigProvider>
-  ),
-  root,
-)
+const Root = () => {
+  onMount(() => {
+    patchFetch()
+    initializeUserContext()
+  })
+
+  return (
+    <Show
+      when={isLoggedIn()}
+      fallback={<LoginView onLoginSuccess={() => initializeUserContext()} />}
+    >
+      <ConfigProvider>
+        <InstanceConfigProvider>
+          <ThemeProvider>
+            <App />
+          </ThemeProvider>
+        </InstanceConfigProvider>
+      </ConfigProvider>
+    </Show>
+  )
+}
+
+render(() => <Root />, root)

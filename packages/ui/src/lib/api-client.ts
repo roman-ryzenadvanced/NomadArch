@@ -28,6 +28,7 @@ import type {
   PortAvailabilityResponse,
 } from "../../../server/src/api-types"
 import { getLogger } from "./logger"
+import { getUserHeaders } from "./user-context"
 
 const FALLBACK_API_BASE = "http://127.0.0.1:9898"
 const RUNTIME_BASE = typeof window !== "undefined" ? window.location?.origin : undefined
@@ -87,8 +88,10 @@ function logHttp(message: string, context?: Record<string, unknown>) {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = API_BASE_ORIGIN ? new URL(path, API_BASE_ORIGIN).toString() : path
+  const userHeaders = getUserHeaders()
   const headers: HeadersInit = {
     "Content-Type": "application/json",
+    ...userHeaders,
     ...(init?.headers ?? {}),
   }
 
