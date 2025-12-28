@@ -7,6 +7,7 @@ import QwenCodeSettings from "./settings/QwenCodeSettings"
 import ZAISettings from "./settings/ZAISettings"
 import OpenCodeZenSettings from "./settings/OpenCodeZenSettings"
 import AntigravitySettings from "./settings/AntigravitySettings"
+import ApiStatusChecker from "./settings/ApiStatusChecker"
 
 interface AdvancedSettingsModalProps {
   open: boolean
@@ -17,7 +18,7 @@ interface AdvancedSettingsModalProps {
 }
 
 const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => {
-  const [activeTab, setActiveTab] = createSignal("general")
+  const [activeTab, setActiveTab] = createSignal("api-status")
 
   return (
     <Dialog open={props.open} onOpenChange={(open) => !open && props.onClose()}>
@@ -31,6 +32,15 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
 
             <div class="border-b" style={{ "border-color": "var(--border-base)" }}>
               <div class="flex w-full px-6 overflow-x-auto">
+                <button
+                  class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "api-status"
+                    ? "border-green-500 text-green-400"
+                    : "border-transparent hover:border-gray-300"
+                    }`}
+                  onClick={() => setActiveTab("api-status")}
+                >
+                  📊 API Status
+                </button>
                 <button
                   class={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap ${activeTab() === "zen"
                     ? "border-orange-500 text-orange-400"
@@ -89,6 +99,20 @@ const AdvancedSettingsModal: Component<AdvancedSettingsModalProps> = (props) => 
             </div>
 
             <div class="flex-1 overflow-y-auto">
+              <Show when={activeTab() === "api-status"}>
+                <div class="p-6">
+                  <ApiStatusChecker
+                    onSettingsClick={(apiId) => {
+                      if (apiId === "opencode-zen") setActiveTab("zen")
+                      else if (apiId === "ollama-cloud") setActiveTab("ollama")
+                      else if (apiId === "zai") setActiveTab("zai")
+                      else if (apiId === "qwen-oauth") setActiveTab("qwen")
+                      else if (apiId === "antigravity") setActiveTab("antigravity")
+                    }}
+                  />
+                </div>
+              </Show>
+
               <Show when={activeTab() === "zen"}>
                 <OpenCodeZenSettings />
               </Show>
