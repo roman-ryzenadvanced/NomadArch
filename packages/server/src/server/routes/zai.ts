@@ -361,6 +361,10 @@ function getZAIConfig(): ZAIConfig {
 }
 
 function updateZAIConfig(config: Partial<ZAIConfig>): void {
+    // Ensure directory exists
+    if (!existsSync(CONFIG_DIR)) {
+        mkdirSync(CONFIG_DIR, { recursive: true })
+    }
     const current = getZAIConfig()
     const updated = { ...current, ...config }
     writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2))
