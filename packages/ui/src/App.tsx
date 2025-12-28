@@ -496,6 +496,7 @@ const App: Component = () => {
               },
             }}
           />
+        </div>
       </Show>
     </>
   )
