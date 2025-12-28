@@ -251,7 +251,7 @@ async function fetchZAIProvider(): Promise<Provider | null> {
   }
 }
 
-function getStoredAntigravityToken():
+export function getStoredAntigravityToken():
   | { access_token: string; expires_in: number; created_at: number }
   | null {
   if (typeof window === "undefined") return null
@@ -264,7 +264,7 @@ function getStoredAntigravityToken():
   }
 }
 
-function isAntigravityTokenValid(token: { expires_in: number; created_at: number } | null): boolean {
+export function isAntigravityTokenValid(token: { expires_in: number; created_at: number } | null): boolean {
   if (!token) return false
   const createdAt = token.created_at > 1e12 ? Math.floor(token.created_at / 1000) : token.created_at
   const expiresAt = (createdAt + token.expires_in) * 1000 - 300000
@@ -272,50 +272,41 @@ function isAntigravityTokenValid(token: { expires_in: number; created_at: number
 }
 
 async function fetchAntigravityProvider(): Promise<Provider | null> {
-  // Check if user is authenticated with Antigravity (Google OAuth)
   const token = getStoredAntigravityToken()
-  if (!isAntigravityTokenValid(token)) {
-    // Not authenticated - try to fetch models anyway (they show as available but require auth)
-    try {
-      const data = await fetchJson<{ models?: Array<{ id: string; name: string; limit?: Model["limit"] }> }>(
-        "/api/antigravity/models",
-      )
-      const models = Array.isArray(data?.models) ? data?.models ?? [] : []
-      if (models.length === 0) return null
-
-      return {
-        id: "antigravity",
-        name: "Antigravity (Google OAuth)",
-        models: models.map((model) => ({
-          id: model.id,
-          name: model.name,
-          providerId: "antigravity",
-          limit: model.limit,
-        })),
-        defaultModelId: "gemini-3-pro-high",
-      }
-    } catch {
-      return null
-    }
+  const headers: Record<string, string> = { "Content-Type": "application/json" }
+  if (token?.access_token) {
+    headers["Authorization"] = `Bearer ${token.access_token}`
   }
 
-  // User is authenticated - fetch full model list
-  const data = await fetchJson<{ models?: Array<{ id: string; name: string; limit?: Model["limit"] }> }>(
-    "/api/antigravity/models",
-  )
-  const models = Array.isArray(data?.models) ? data?.models ?? [] : []
-  if (models.length === 0) return null
+  try {
+    const response = await fetch("/api/antigravity/models", { headers })
+    if (!response.ok) {
+      // If server is down, return null to not show broken provider
+      return null
+    }
 
-  return {
-    id: "antigravity",
-    name: "Antigravity (Google OAuth)",
-    models: models.map((model) => ({
-      id: model.id,
-      name: model.name,
-      providerId: "antigravity",
-      limit: model.limit,
-    })),
-    defaultModelId: "gemini-3-pro-high",
+    const data = (await response.json()) as { models?: Array<{ id: string; name: string; limit?: Model["limit"] }> }
+    const models = Array.isArray(data?.models) ? data.models : []
+
+    // If no models returned from server (unlikely now with backend fix),
+    // but we can still return the provider with 0 models if we want it to show up.
+    // However, LiteModelSelector typically hides providers with empty models.
+    if (models.length === 0) return null
+
+    return {
+      id: "antigravity",
+      name: "Antigravity (Google OAuth)",
+      models: models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        providerId: "antigravity",
+        limit: model.limit,
+      })),
+      defaultModelId: "gemini-3-pro-high",
+    }
+  } catch (error) {
+    log.error("Failed to fetch Antigravity models", error)
+    return null
   }
 }
 

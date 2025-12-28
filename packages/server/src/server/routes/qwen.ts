@@ -412,15 +412,22 @@ export async function registerQwenRoutes(
           'Connection': 'keep-alive',
         })
 
-        await streamWithToolLoop(
-          accessToken,
-          chatUrl,
-          { model: normalizedModel, messages, tools: allTools },
-          effectiveWorkspacePath,
-          toolsEnabled,
-          reply.raw,
-          logger
-        )
+        try {
+          await streamWithToolLoop(
+            accessToken,
+            chatUrl,
+            { model: normalizedModel, messages, tools: allTools },
+            effectiveWorkspacePath,
+            toolsEnabled,
+            reply.raw,
+            logger
+          )
+          reply.raw.end()
+        } catch (streamError) {
+          logger.error({ error: streamError }, "Qwen streaming failed")
+          reply.raw.write(`data: ${JSON.stringify({ error: String(streamError) })}\n\n`)
+          reply.raw.end()
+        }
       } else {
         const response = await fetch(chatUrl, {
           method: 'POST',
@@ -439,6 +446,11 @@ export async function registerQwenRoutes(
       }
     } catch (error) {
       logger.error({ error }, "Qwen chat proxy failed")
+      if (reply.raw.headersSent) {
+        reply.raw.write(`data: ${JSON.stringify({ error: String(error) })}\n\n`)
+        reply.raw.end()
+        return
+      }
       return reply.status(500).send({ error: "Chat request failed" })
     }
   })

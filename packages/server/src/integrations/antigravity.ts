@@ -182,6 +182,14 @@ export const ANTIGRAVITY_MODELS: AntigravityModel[] = [
         limit: { context: 200000, output: 64000 }
     },
     {
+        id: "claude-opus-4-5",
+        name: "Claude Opus 4.5 (Antigravity)",
+        family: "claude",
+        reasoning: false,
+        tool_call: true,
+        limit: { context: 200000, output: 64000 }
+    },
+    {
         id: "claude-opus-4-5-thinking-low",
         name: "Claude Opus 4.5 Thinking Low (Antigravity)",
         family: "claude",
@@ -539,11 +547,8 @@ export class AntigravityClient {
      * Get available Antigravity models
      */
     async getModels(accessToken?: string): Promise<AntigravityModel[]> {
-        if (!this.isAuthenticated(accessToken)) {
-            return []
-        }
-
-        // Return cached models if still valid
+        // Return full model list even if not authenticated, so they appear in selectors
+        // Authenticaton is checked during actual chat requests
         const now = Date.now()
         if (this.modelsCache && (now - this.modelsCacheTime) < this.CACHE_TTL_MS) {
             return this.modelsCache

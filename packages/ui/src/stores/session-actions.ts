@@ -19,7 +19,7 @@ import {
   clearCompactionSuggestion,
   type CompactionResult,
 } from "./session-compaction"
-import { createSession, loadMessages } from "./session-api"
+import { createSession, loadMessages, getStoredAntigravityToken, isAntigravityTokenValid } from "./session-api"
 import { showToastNotification } from "../lib/notifications"
 import { QwenOAuthManager } from "../lib/integrations/qwen-oauth"
 import { getUserScopedKey } from "../lib/user-storage"
@@ -1144,9 +1144,41 @@ async function streamAntigravityChat(
   const instance = instances().get(instanceId)
   const workspacePath = instance?.folder || ""
 
+  const token = getStoredAntigravityToken()
+  if (!token?.access_token || !isAntigravityTokenValid(token)) {
+    showToastNotification({
+      title: "Antigravity Unavailable",
+      message: "Please sign in with Google OAuth to use Antigravity models.",
+      variant: "warning",
+      duration: 8000,
+    })
+    const store = messageStoreBus.getOrCreate(instanceId)
+    store.upsertMessage({
+      id: messageId,
+      sessionId,
+      role: "user",
+      status: "error",
+      updatedAt: Date.now(),
+    })
+    store.upsertMessage({
+      id: assistantMessageId,
+      sessionId,
+      role: "assistant",
+      status: "error",
+      updatedAt: Date.now(),
+      isEphemeral: false,
+    })
+    return ""
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token.access_token}`,
+  }
+
   const response = await fetch("/api/antigravity/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     signal: controller.signal,
     body: JSON.stringify({
       model: modelId,
