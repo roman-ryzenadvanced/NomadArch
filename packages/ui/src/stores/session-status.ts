@@ -4,6 +4,7 @@ import type { MessageRecord } from "./message-v2/types"
 import { sessions } from "./sessions"
 import { getSessionCompactionState } from "./session-compaction"
 import { messageStoreBus } from "./message-v2/bus"
+import { detectAgentWorkingState } from "../lib/agent-status-detection"
 
 function getSession(instanceId: string, sessionId: string): Session | null {
   const instanceSessions = sessions().get(instanceId)
@@ -157,6 +158,15 @@ export function getSessionStatus(instanceId: string, sessionId: string): Session
   const assistantCompletedAt = getAssistantCompletionTimestamp(latestAssistantInfo)
   if (userTimestamp > assistantCompletedAt) {
     return "working"
+  }
+
+  // Enhanced: Check if last assistant message content suggests agent is still working
+  // This catches Ollama models that output "standby", "processing" messages and pause
+  if (lastRecord && lastRecord.role === "assistant") {
+    const workingState = detectAgentWorkingState(lastRecord)
+    if (workingState.isWorking && workingState.confidence !== "low") {
+      return "working"
+    }
   }
 
   return "idle"
